@@ -1,0 +1,65 @@
+const palette = ['#5C5FEF', '#11A4A0', '#F29A4B', '#D96686', '#59A5E8', '#8C79C7', '#93B65D'];
+export function renderChart(canvas, chart) {
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.max(330, canvas.clientWidth || 520), height = 280;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx)
+        return;
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, width, height);
+    const vals = chart.values.map(Number);
+    const labs = chart.labels;
+    const max = Math.max(1, ...vals);
+    const font = '12px system-ui, -apple-system, sans-serif';
+    ctx.font = font;
+    ctx.lineWidth = 1;
+    if (chart.kind === 'doughnut') {
+        const total = vals.reduce((a, b) => a + b, 0) || 1;
+        const x = width * 0.35, y = height * 0.5, r = Math.min(height * 0.36, width * 0.24);
+        let start = -Math.PI / 2;
+        vals.forEach((v, i) => { const a = v / total * Math.PI * 2; ctx.beginPath(); ctx.arc(x, y, r, start, start + a); ctx.arc(x, y, r * 0.57, start + a, start, true); ctx.closePath(); ctx.fillStyle = palette[i % palette.length]; ctx.fill(); start += a; });
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#1B2440';
+        ctx.font = '700 21px system-ui';
+        ctx.fillText(total.toLocaleString('ru'), x, y + 7);
+        ctx.textAlign = 'left';
+        ctx.font = font;
+        labs.forEach((label, i) => { const ly = 43 + i * 30; ctx.fillStyle = palette[i % palette.length]; ctx.fillRect(width * 0.65, ly - 10, 10, 10); ctx.fillStyle = '#46516b'; const title = label.length > 17 ? label.slice(0, 16) + '…' : label; ctx.fillText(`${title} (${vals[i]})`, width * 0.65 + 17, ly); });
+        return;
+    }
+    const left = 42, right = 18, top = 22, bottom = 68;
+    const w = width - left - right, h = height - top - bottom;
+    ctx.strokeStyle = '#E7EAF1';
+    ctx.lineWidth = 1;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#6C778F';
+    ctx.font = font;
+    for (let k = 0; k <= 4; k++) {
+        const t = k / 4, y = top + h * (1 - t);
+        ctx.beginPath();
+        ctx.moveTo(left, y);
+        ctx.lineTo(left + w, y);
+        ctx.stroke();
+        ctx.fillText(String(Math.round(t * max)), left - 9, y + 4);
+    }
+    if (chart.kind === 'line') {
+        ctx.beginPath();
+        ctx.strokeStyle = palette[0];
+        ctx.lineWidth = 3;
+        vals.forEach((v, i) => { const x = left + w * (i / (Math.max(vals.length - 1, 1))), y = top + h * (1 - v / max); i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); });
+        ctx.stroke();
+        vals.forEach((v, i) => { const x = left + w * i / Math.max(vals.length - 1, 1), y = top + h * (1 - v / max); ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = '#fff'; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = palette[0]; ctx.stroke(); });
+    }
+    else {
+        const stride = w / Math.max(vals.length, 1), bw = Math.min(52, stride * 0.62);
+        vals.forEach((v, i) => { ctx.fillStyle = palette[i % palette.length]; const bh = h * v / max; ctx.beginPath(); ctx.roundRect(left + i * stride + (stride - bw) / 2, top + h - bh, bw, bh, 5); ctx.fill(); });
+    }
+    ctx.font = '11px system-ui';
+    ctx.fillStyle = '#6C778F';
+    ctx.textAlign = 'center';
+    labs.forEach((s, i) => { const x = chart.kind === 'line' ? left + w * i / Math.max(labs.length - 1, 1) : left + w * (i + 0.5) / Math.max(labs.length, 1); const short = s.length > 15 ? s.slice(0, 13) + '…' : s; const words = short.includes(' ') ? short.split(' ') : [short]; ctx.fillText(words[0], x, top + h + 21, Math.min(w / labs.length * 1.25, 140)); if (words.length > 1)
+        ctx.fillText(words.slice(1).join(' ').slice(0, 15), x, top + h + 35, Math.min(w / labs.length * 1.25, 140)); });
+}

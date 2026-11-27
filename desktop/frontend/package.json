@@ -1,0 +1,8 @@
+{
+  "name":"career-event-ui",
+  "version":"1.0.0",
+  "private":true,
+  "type":"module",
+  "scripts":{"build":"tsc -p tsconfig.json && cp index.html dist/index.html && cp src/style.css dist/style.css","dev":"vite --host 127.0.0.1"},
+  "devDependencies":{"typescript":"^5.8.3","vite":"^6.3.5"}
+}
