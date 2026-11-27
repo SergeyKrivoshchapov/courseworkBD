@@ -1,6 +1,3 @@
--- Точная структура 19 таблиц из предыдущей лабораторной №3.
--- Запускать ТОЛЬКО на новой пустой базе.
-
 CREATE TABLE city (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE
@@ -139,4 +136,5 @@ CREATE TABLE master_class_volunteer (
     volunteer_id BIGINT NOT NULL REFERENCES volunteer(id),
     PRIMARY KEY (master_class_id, volunteer_id)
 );
+
 
