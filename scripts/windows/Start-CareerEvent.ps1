@@ -22,22 +22,21 @@ if (-not (Test-Path '.env')) {
     $port = if ($native) { '15433' } else { '5433' }
     @(
         'POSTGRES_PASSWORD=' + (New-Password)
-        'CAREER_DEMO_PASSWORD=' + (New-Password)
-        'CAREER_SIGNUP_PASSWORD=' + (New-Password)
         'CAREER_DB_PORT=' + $port
     ) | Set-Content -Encoding ascii '.env'
 }
 
 Get-Content '.env' | ForEach-Object {
-    if ($_ -match '^(POSTGRES_PASSWORD|CAREER_DEMO_PASSWORD|CAREER_SIGNUP_PASSWORD|CAREER_DB_PORT)=(.+)$') {
+    if ($_ -match '^(POSTGRES_PASSWORD|CAREER_DB_PORT)=(.+)$') {
         [Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], 'Process')
     }
 }
-foreach ($key in @('POSTGRES_PASSWORD','CAREER_DEMO_PASSWORD','CAREER_SIGNUP_PASSWORD')) {
+foreach ($key in @('POSTGRES_PASSWORD')) {
     if ([Environment]::GetEnvironmentVariable($key).Length -lt 10) { throw "Set $key in .env." }
 }
 if (-not $env:CAREER_DB_PORT) { $env:CAREER_DB_PORT = '5433' }
 
+$passwordCheck = "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname='manager_user'"
 if ($native) {
     $bin = Join-Path $PSScriptRoot 'pgsql\bin'
     $base = Join-Path $env:LOCALAPPDATA 'CareerEventDemo'
@@ -64,28 +63,44 @@ if ($native) {
         if ($ready -ne '1') {
             Invoke-Checked "$bin\createdb.exe" ($connection + @('career_event_db'))
         }
-        $installed = & "$bin\psql.exe" @connection -d career_event_db -X -At -c "SELECT to_regprocedure('app_meta.register_account(text,text)') IS NOT NULL"
+        $installed = & "$bin\psql.exe" @connection -d career_event_db -X -At -c "SELECT to_regprocedure('app_meta.session_role()') IS NOT NULL"
         if ($LASTEXITCODE -ne 0) { throw 'Cannot check database schema.' }
         $complete = Join-Path $base 'setup-complete'
         if ($installed -ne 't' -or -not (Test-Path $complete)) {
-            $scripts = @('schema','functions','data','roles','bootstrap_app','demo_accounts')
+            $scripts = @('types','schema','functions','read_models','data','roles','bootstrap_app')
             $existing = & "$bin\psql.exe" @connection -d career_event_db -X -At -c "SELECT to_regclass('public.city') IS NOT NULL"
             if ($LASTEXITCODE -ne 0) { throw 'Cannot check existing tables.' }
-            if ($installed -eq 't') { $scripts = @('demo_accounts') }
+            if ($installed -eq 't') { $scripts = @() }
             elseif ($existing -eq 't') { throw 'Existing database is incomplete. See README-WINDOWS.txt before resetting the local demo.' }
             foreach ($script in $scripts) {
                 Invoke-Checked "$bin\psql.exe" ($connection + @('-d','career_event_db','-X','-v','ON_ERROR_STOP=1','-f',"sql\$script.sql"))
             }
             New-Item -ItemType File -Force $complete | Out-Null
         }
+        Invoke-Checked "$bin\psql.exe" ($connection + @('-d','career_event_db','-X','-v','ON_ERROR_STOP=1','-f','sql\upgrade_physical_model.sql'))
+        $psqlArgs = $connection + @('-d','career_event_db','-X','-v','ON_ERROR_STOP=1')
+        Invoke-Checked "$bin\psql.exe" ($psqlArgs + @('-f','sql\authentication.sql'))
+        $needsPassword = & "$bin\psql.exe" @psqlArgs -Atc $passwordCheck
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot check the manager account.' }
+        if ($needsPassword -eq 't') {
+            Write-Host 'Set a password for manager_user.'
+            Invoke-Checked "$bin\psql.exe" ($psqlArgs + @('-c',"SET password_encryption = 'scram-sha-256'",'-c','\password manager_user'))
+        }
     } finally { Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
 } else {
     Invoke-Checked 'docker' @('compose','up','-d','--wait')
+    Invoke-Checked 'docker' @('compose','exec','-T','postgres','psql','-U','postgres','-d','career_event_db','-X','-v','ON_ERROR_STOP=1','-f','/opt/career/sql/upgrade_physical_model.sql')
+    $dockerPSQL = @('compose','exec')
+    $psqlArgs = @('postgres','psql','-U','postgres','-d','career_event_db','-X','-v','ON_ERROR_STOP=1')
+    Invoke-Checked 'docker' ($dockerPSQL + @('-T') + $psqlArgs + @('-f','/opt/career/sql/authentication.sql'))
+    $needsPassword = & docker @dockerPSQL -T @psqlArgs -Atc $passwordCheck
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot check the manager account.' }
+    if ($needsPassword -eq 't') {
+        Write-Host 'Set a password for manager_user.'
+        Invoke-Checked 'docker' ($dockerPSQL + $psqlArgs + @('-c',"SET password_encryption = 'scram-sha-256'",'-c','\password manager_user'))
+    }
 }
 
 Write-Host "Login: manager_user"
-Write-Host "Demo password: $env:CAREER_DEMO_PASSWORD"
-Write-Host "Password is saved in $PSScriptRoot\.env"
 Remove-Item Env:POSTGRES_PASSWORD -ErrorAction SilentlyContinue
-Remove-Item Env:CAREER_DEMO_PASSWORD -ErrorAction SilentlyContinue
 Start-Process -FilePath (Join-Path $PSScriptRoot 'CareerEvent.exe') -WorkingDirectory $PSScriptRoot

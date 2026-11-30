@@ -110,7 +110,7 @@ can_read=EXCLUDED.can_read,can_create=EXCLUDED.can_create,
 can_update=EXCLUDED.can_update,can_delete=EXCLUDED.can_delete;
 
 GRANT USAGE ON SCHEMA app_meta TO event_manager, workshop_coordinator, participant_registrar,
-    event_volunteer, event_teacher, event_reader, event_administrator, event_registered, career_signup;
+    event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
 
 REVOKE SELECT ON app_meta.app_user FROM event_manager, workshop_coordinator,
     participant_registrar, event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
@@ -123,24 +123,4 @@ GRANT EXECUTE ON FUNCTION app_meta.session_role() TO event_manager, workshop_coo
 GRANT SELECT ON app_meta.menu, app_meta.role_permission TO event_manager, workshop_coordinator,
     participant_registrar, event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
 
-CREATE OR REPLACE FUNCTION app_meta.register_account(login_name text, password_text text)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER
-SET search_path = pg_catalog
-SET password_encryption = 'scram-sha-256'
-AS $$
-BEGIN
-    IF login_name IS NULL OR login_name !~ '^[a-z][a-z0-9_]{2,30}$'
-       OR login_name LIKE 'pg\_%' ESCAPE '\'
-       OR password_text IS NULL OR length(password_text) NOT BETWEEN 10 AND 128
-       OR password_text !~ '[[:alpha:]]' OR password_text !~ '[[:digit:]]' THEN
-        RAISE EXCEPTION 'Недопустимый логин или пароль';
-    END IF;
-    EXECUTE format('CREATE ROLE %I LOGIN INHERIT PASSWORD %L IN ROLE event_registered', login_name, password_text);
-    INSERT INTO app_meta.app_user(username, role_code) VALUES (login_name, 'registered');
-EXCEPTION WHEN duplicate_object OR unique_violation THEN
-    RAISE EXCEPTION 'Логин уже занят' USING ERRCODE = '23505';
-END;
-$$;
-REVOKE ALL ON FUNCTION app_meta.register_account(text,text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app_meta.register_account(text,text) TO career_signup;
 COMMIT;

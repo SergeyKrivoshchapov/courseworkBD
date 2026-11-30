@@ -21,6 +21,7 @@ export type Column = {
   identity: boolean;
   primary: boolean;
   foreign: string;
+  maxLength: number;
 };
 export type Option = { value: string; label: string };
 export type Meta = {

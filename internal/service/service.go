@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/jackc/pgx/v5/pgconn"
 	"log"
 	"math"
 	"net/mail"
@@ -21,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Every operation is synchronized: PostgreSQL transaction state belongs to one connection.
@@ -50,13 +50,14 @@ type MenuItem struct {
 	Delete  bool   `json:"delete"`
 }
 type Column struct {
-	Name     string `json:"name"`
-	Type     string `json:"type"`
-	Nullable bool   `json:"nullable"`
-	Default  string `json:"default"`
-	Identity bool   `json:"identity"`
-	Primary  bool   `json:"primary"`
-	Foreign  string `json:"foreign"`
+	Name      string `json:"name"`
+	Type      string `json:"type"`
+	Nullable  bool   `json:"nullable"`
+	Default   string `json:"default"`
+	Identity  bool   `json:"identity"`
+	Primary   bool   `json:"primary"`
+	Foreign   string `json:"foreign"`
+	MaxLength int    `json:"maxLength"`
 }
 type Option struct {
 	Value string `json:"value"`
@@ -91,6 +92,15 @@ type Dashboard struct {
 
 var entities = map[string]string{"city": "Города", "educational_institution": "Учебные заведения", "classroom": "Аудитории", "position": "Должности", "structural_unit": "Структурные подразделения", "workplace": "Места работы", "academic_degree": "Учёные степени", "study_group": "Учебные группы", "specialty": "Специальности", "faculty": "Факультеты", "participant": "Участники", "master_class": "Мастер-классы", "teacher": "Преподаватели", "volunteer": "Волонтёры", "participant_preference": "Предпочтения участников", "master_class_classroom": "Аудитории мастер-классов", "master_class_teacher": "Преподаватели мастер-классов", "teacher_academic_degree": "Учёные степени преподавателей", "master_class_volunteer": "Волонтёры мастер-классов"}
 var reportMenu = map[string]int{"participants": 29, "workshops": 30, "preferences": 31, "dictation": 32, "staff": 33, "assignments": 34}
+var enumLabels = map[string]map[string]string{
+	"participation_format": {"offline": "Очно", "online": "Онлайн"},
+	"event_format":         {"offline": "Очно", "online": "Онлайн"},
+	"certificate_type":     {"participant": "Участник", "winner": "Победитель", "prize_winner": "Призёр"},
+	"name": {
+		"Кандидат физ.-мат. наук": "Кандидат физико-математических наук",
+		"Доктор физ.-мат. наук":   "Доктор физико-математических наук",
+	},
+}
 var dates = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 var phoneFormat = regexp.MustCompile(`^[+0-9() -]+$`)
 var readQuery = regexp.MustCompile(`(?i)^(SELECT|WITH)\b`)
@@ -146,6 +156,22 @@ func (s *Service) module(name string) (*plugin.Module, error) {
 	}
 	return nil, fmt.Errorf("плагин %s не загружен: %w", name, last)
 }
+func diagnoseLogin(host, port, database, username, ssl string) error {
+	probe, err := db.Open(host, port, database, "career_auth_probe", "career-event-login-lookup", ssl)
+	if err != nil {
+		return fmt.Errorf("проверка логина недоступна: %w", err)
+	}
+	defer probe.Close()
+	result, err := probe.Query("SELECT app_auth.login_exists($1) AS found", username)
+	if err != nil || len(result.Rows) != 1 {
+		return errors.New("не удалось проверить логин: требуется настройка службы аутентификации")
+	}
+	if !boolval(result.Rows[0]["found"]) {
+		return errors.New("такой логин не найден")
+	}
+	return errors.New("неверный пароль")
+}
+
 func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -158,6 +184,9 @@ func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo
 	conn, err := db.Open(host, port, name, user, password, ssl)
 	if err != nil {
 		s.audit(fmt.Sprintf("failed login %q", user))
+		if errors.Is(err, db.ErrCredentials) {
+			err = diagnoseLogin(host, port, name, user, ssl)
+		}
 		return LoginInfo{}, err
 	}
 	s.conn = conn
@@ -272,7 +301,9 @@ func (s *Service) checkTable(table, op string) error {
 	return nil
 }
 func (s *Service) columns(table string) ([]Column, error) {
-	q := `SELECT a.attname AS name, format_type(a.atttypid,a.atttypmod) AS type,NOT a.attnotnull AS nullable,COALESCE(pg_get_expr(ad.adbin,ad.adrelid),'') AS default_expr, a.attidentity <> '' AS identity_col,
+	q := `SELECT a.attname AS name, format_type(a.atttypid,a.atttypmod) AS type,NOT a.attnotnull AS nullable,COALESCE(pg_get_expr(ad.adbin,ad.adrelid),'') AS default_expr,
+ (a.attidentity <> '' OR pg_get_serial_sequence(format('%I.%I',n.nspname,c.relname),a.attname) IS NOT NULL) AS identity_col,
+ CASE WHEN a.atttypid = 'varchar'::regtype AND a.atttypmod > 4 THEN a.atttypmod-4 ELSE 0 END AS max_length,
  EXISTS(SELECT 1 FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)) AS primary_col,
  COALESCE((SELECT rf.relname FROM pg_constraint f JOIN pg_class rf ON rf.oid=f.confrelid WHERE f.conrelid=c.oid AND f.contype='f' AND a.attnum=ANY(f.conkey) LIMIT 1),'') AS foreign_table
  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped LEFT JOIN pg_attrdef ad ON ad.adrelid=c.oid AND ad.adnum=a.attnum WHERE n.nspname='public' AND c.relname=$1 ORDER BY a.attnum`
@@ -282,7 +313,7 @@ func (s *Service) columns(table string) ([]Column, error) {
 	}
 	out := []Column{}
 	for _, v := range r.Rows {
-		out = append(out, Column{Name: as(v["name"]), Type: as(v["type"]), Nullable: boolval(v["nullable"]), Default: as(v["default_expr"]), Identity: boolval(v["identity_col"]), Primary: boolval(v["primary_col"]), Foreign: as(v["foreign_table"])})
+		out = append(out, Column{Name: as(v["name"]), Type: as(v["type"]), Nullable: boolval(v["nullable"]), Default: as(v["default_expr"]), Identity: boolval(v["identity_col"]), Primary: boolval(v["primary_col"]), Foreign: as(v["foreign_table"]), MaxLength: intval(v["max_length"])})
 	}
 	return out, nil
 }
@@ -295,6 +326,21 @@ func (s *Service) metaLocked(table string) (TableMeta, error) {
 		return TableMeta{}, e
 	}
 	out := TableMeta{Name: table, Columns: cols, Options: map[string][]Option{}, CanRead: true}
+	enumOptions, e := s.conn.Query(`SELECT a.attname AS field, e.enumlabel AS value
+ FROM pg_attribute a JOIN pg_enum e ON e.enumtypid = a.atttypid
+ WHERE a.attrelid = $1::regclass AND a.attnum > 0 AND NOT a.attisdropped
+ ORDER BY a.attnum, e.enumsortorder`, "public."+table)
+	if e != nil {
+		return TableMeta{}, e
+	}
+	for _, row := range enumOptions.Rows {
+		field, value := as(row["field"]), as(row["value"])
+		label := value
+		if choices, ok := enumLabels[field]; ok && choices[value] != "" {
+			label = choices[value]
+		}
+		out.Options[field] = append(out.Options[field], Option{value, label})
+	}
 	for _, c := range cols {
 		if c.Foreign == "" {
 			continue
@@ -341,6 +387,12 @@ func labelSQL(table, alias string) string {
 	switch table {
 	case "classroom":
 		return alias + ".room_number"
+	case "academic_degree":
+		name := alias + ".name::text"
+		return "CASE " + name +
+			" WHEN 'Кандидат физ.-мат. наук' THEN 'Кандидат физико-математических наук'" +
+			" WHEN 'Доктор физ.-мат. наук' THEN 'Доктор физико-математических наук'" +
+			" ELSE " + name + " END"
 	case "workplace":
 		return "concat_ws(' · ', " + alias + ".organization_name," + alias + ".organization_type)"
 	case "teacher", "volunteer", "participant":
@@ -365,6 +417,9 @@ func checkValue(column Column, v any) error {
 		}
 		return fmt.Errorf("поле %s не может быть пустым", column.Name)
 	}
+	if column.MaxLength > 0 && utf8.RuneCountInString(as(v)) > column.MaxLength {
+		return fmt.Errorf("поле %s: не более %d символов", column.Name, column.MaxLength)
+	}
 	switch column.Name {
 	case "phone":
 		count := 0
@@ -373,8 +428,8 @@ func checkValue(column Column, v any) error {
 				count++
 			}
 		}
-		if count < 10 || count > 15 || !phoneFormat.MatchString(text) || strings.Contains(text[1:], "+") {
-			return errors.New("телефон должен содержать от 10 до 15 цифр")
+		if count < 10 || !phoneFormat.MatchString(text) || strings.Contains(text[1:], "+") {
+			return errors.New("введите телефон в формате +79130000001")
 		}
 	case "email":
 		address, err := mail.ParseAddress(text)
@@ -640,46 +695,18 @@ func (s *Service) Analytics(start, end string) (Dashboard, error) {
 		}
 		ch := Chart{Key: name, Title: as(spec["title"]), Kind: as(spec["kind"]), Dated: isDated, Labels: []string{}, Values: []float64{}}
 		for _, row := range r.Rows {
-			ch.Labels = append(ch.Labels, as(row["label"]))
-			v, _ := strconv.ParseFloat(as(row["value"]), 64)
+			label := as(row["label"])
+			v, err := strconv.ParseFloat(as(row["value"]), 64)
+			if label == "" || err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+				return Dashboard{}, fmt.Errorf("график %s содержит недопустимое значение", ch.Title)
+			}
+			ch.Labels = append(ch.Labels, label)
 			ch.Values = append(ch.Values, v)
 		}
 		charts = append(charts, ch)
 	}
 	return Dashboard{Charts: charts, Updated: time.Now().Format(time.RFC3339)}, nil
 }
-func (s *Service) Register(host, port, name, ssl, signupPassword, user, password string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !registrationLogin.MatchString(user) || strings.HasPrefix(user, "pg_") {
-		return errors.New("логин: 3–31 символ, первый символ — латинская буква; далее a–z, 0–9 или _")
-	}
-	if e := s.passwordPolicy(password); e != nil {
-		return e
-	}
-	if signupPassword == "" {
-		return errors.New("регистрация отключена: задайте CAREER_SIGNUP_PASSWORD при настройке базы и приложения")
-	}
-	c, e := db.Open(host, port, name, "career_signup", signupPassword, ssl)
-	if e != nil {
-		return e
-	}
-	defer c.Close()
-	e = c.Exec(`SELECT app_meta.register_account($1,$2)`, user, password)
-	if e == nil {
-		s.audit("register user=" + user)
-		return nil
-	}
-	var pg *pgconn.PgError
-	if errors.As(e, &pg) && pg.Code == "23505" {
-		return errors.New("логин уже занят")
-	}
-	s.audit("registration rejected user=" + user)
-	return errors.New("регистрация не выполнена: проверьте формат пароля и настройку базы")
-}
-
-var registrationLogin = regexp.MustCompile(`^[a-z][a-z0-9_]{2,30}$`)
-
 func (s *Service) passwordPolicy(pass string) error {
 	if len([]rune(pass)) > 128 || strings.ContainsRune(pass, 0) {
 		return errors.New("пароль должен содержать до 128 символов без управляющего символа NUL")

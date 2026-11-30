@@ -4,13 +4,14 @@ GO ?= go
 NPM ?= npm
 COMPOSE ?= docker compose
 WIN_CC ?= x86_64-w64-mingw32-gcc
+ACCOUNT ?= manager_user
 BUILD_TAGS ?= production,webkit2_41
 PLUGIN_NAMES := tables references documents utilities analytics
 LINUX_PLUGINS := $(addprefix build/plugins/,$(addsuffix .so,$(PLUGIN_NAMES)))
 WIN_DIR := build/windows-x64
 WIN_PLUGINS := $(addprefix $(WIN_DIR)/plugins/,$(addsuffix .dll,$(PLUGIN_NAMES)))
 
-.PHONY: help check deps frontend plugins build windows db run start stop test clean
+.PHONY: help check deps frontend plugins build windows db password run start stop test clean
 
 help:
 	@echo "make start     Build and run on Arch with Docker Compose"
@@ -54,11 +55,18 @@ windows: frontend $(WIN_PLUGINS)
 
 db:
 	$(COMPOSE) up -d --wait
+	$(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -f /opt/career/sql/upgrade_physical_model.sql
+
+	$(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -f /opt/career/sql/authentication.sql
+
+password:
+	$(COMPOSE) exec postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -c "SET password_encryption = 'scram-sha-256'" -c '\password $(ACCOUNT)'
 
 run:
 	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; ./desktop/career-event
 
 start: check deps build db
+	@if [ "$$($(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -Atc "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname='manager_user'")" = t ]; then $(MAKE) password ACCOUNT=manager_user; fi
 	$(MAKE) run
 
 stop:

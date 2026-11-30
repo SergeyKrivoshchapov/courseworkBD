@@ -73,7 +73,7 @@ func filterExpression(column queryColumn, filter TableFilter, parameter string) 
 	case "contains", "not_contains":
 		field := column.raw + "::text"
 		if column.label != column.raw {
-			field = column.label
+			field = "(" + column.label + ")::text"
 		}
 		op := ">0"
 		if filter.Operator == "not_contains" {
@@ -126,7 +126,7 @@ func (s *Service) readTable(table string, query TableQuery, limit, offset int, i
 				alias := "f" + strconv.Itoa(i)
 				from += " LEFT JOIN public." + db.Quote(c.Foreign) + " " + alias + " ON " + alias + ".id=" + raw
 				field.label = labelSQL(c.Foreign, alias)
-				comparisons = append(comparisons, field.label)
+				comparisons = append(comparisons, "("+field.label+")::text")
 			}
 		}
 		fields[c.Name] = field

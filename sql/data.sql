@@ -10,7 +10,7 @@ INSERT INTO educational_institution (name) VALUES
 ('МБОУ СОШ №9'),('МБОУ Лицей №10'),('МБОУ СОШ №11');
 
 INSERT INTO classroom (room_number) VALUES
-('101'),('102'),('201'),('202'),('301'),('302'),('401'),('402'),('Ауд. ИТ-1'),('Ауд. ИТ-2'),('Ауд. ИТ-3');
+('101'),('102'),('201'),('202'),('301'),('302'),('401'),('402'),(501),(502),(503);
 
 INSERT INTO position (name) VALUES
 ('Доцент'),('Профессор'),('Старший преподаватель'),('Ассистент'),
@@ -28,8 +28,8 @@ INSERT INTO workplace (organization_type, organization_name) VALUES
 ('АО','Ростелеком'),('ООО','Кодекс'),('АО','Элсиб');
 
 INSERT INTO academic_degree (name) VALUES
-('Кандидат технических наук'),('Доктор технических наук'),('Кандидат физико-математических наук'),
-('Доктор физико-математических наук'),('Кандидат экономических наук'),('Без степени'),
+('Кандидат технических наук'),('Доктор технических наук'),('Кандидат физ.-мат. наук'),
+('Доктор физ.-мат. наук'),('Кандидат экономических наук'),('Без степени'),
 ('Кандидат педагогических наук'),('Доктор педагогических наук'),('Кандидат наук'),
 ('Доктор наук'),('PhD');
 
@@ -46,17 +46,17 @@ INSERT INTO faculty (name) VALUES
 ('АВТФ'),('ФПМИ'),('ФЭН'),('ФТФ'),('ФГО'),('ФЛА'),('ФБ'),('ФЭА'),('ИСТ'),('ФИЭМ'),('ФМА');
 
 INSERT INTO participant (educational_institution_id, city_id, last_name, first_name, middle_name, school_grade, email, phone, participation_format, consent_url, dictation_score, prize_name, certificate_type) VALUES
-(1,1,'Иванов','Иван','Иванович',11,'ivanov@example.invalid','+79130000001','offline','https://consent.example.invalid/1.pdf',85,'Кружка','winner'),
-(2,2,'Петров','Пётр','Петрович',10,'petrov@example.invalid','+79130000002','offline','https://consent.example.invalid/2.pdf',60,'Стикерпак','prize_winner'),
-(3,3,'Сидоров','Сидор','Сидорович',11,'sidorov@example.invalid','+79130000003','online','https://consent.example.invalid/3.pdf',45,'Стикерпак','prize_winner'),
-(4,4,'Смирнова','Анна','Сергеевна',9,'smirnova@example.invalid','+79130000004','offline','https://consent.example.invalid/4.pdf',30,'Кружка','prize_winner'),
-(5,5,'Кузнецов','Алексей','Андреевич',10,'kuznetsov@example.invalid','+79130000005','online','https://consent.example.invalid/5.pdf',50,NULL,'participant'),
-(6,6,'Васильева','Мария','Игоревна',11,'vasilieva@example.invalid','+79130000006','offline','https://consent.example.invalid/6.pdf',92,'Кружка','winner'),
-(7,7,'Соколов','Дмитрий','Олегович',8,'sokolov@example.invalid','+79130000007','online','https://consent.example.invalid/7.pdf',20,NULL,'participant'),
-(8,8,'Новикова','Ольга','Владимировна',10,'novikova@example.invalid','+79130000008','offline','https://consent.example.invalid/8.pdf',75,'Стикерпак','prize_winner'),
-(9,9,'Морозов','Артём','Сергеевич',11,'morozov@example.invalid','+79130000009','online','https://consent.example.invalid/9.pdf',88,'Кружка','winner'),
-(10,10,'Волкова','Екатерина','Дмитриевна',9,'volkova@example.invalid','+79130000010','offline','https://consent.example.invalid/10.pdf',55,'Стикерпак','prize_winner'),
-(11,11,'Захаров','Никита','Алексеевич',10,'zaharov@example.invalid','+79130000011','offline','https://consent.example.invalid/11.pdf',65,NULL,'participant');
+(1,1,'Иванов','Иван','Иванович','11','ivanov@example.invalid','+79130000001','offline','https://consent.example.invalid/1.pdf',85,'Кружка','winner'),
+(2,2,'Петров','Пётр','Петрович','10','petrov@example.invalid','+79130000002','offline','https://consent.example.invalid/2.pdf',60,'Стикерпак','prize_winner'),
+(3,3,'Сидоров','Сидор','Сидорович','11','sidorov@example.invalid','+79130000003','online','https://consent.example.invalid/3.pdf',45,'Стикерпак','prize_winner'),
+(4,4,'Смирнова','Анна','Сергеевна','9','smirnova@example.invalid','+79130000004','offline','https://consent.example.invalid/4.pdf',30,'Кружка','prize_winner'),
+(5,5,'Кузнецов','Алексей','Андреевич','10','kuznetsov@example.invalid','+79130000005','online','https://consent.example.invalid/5.pdf',50,NULL,'participant'),
+(6,6,'Васильева','Мария','Игоревна','11','vasilieva@example.invalid','+79130000006','offline','https://consent.example.invalid/6.pdf',92,'Кружка','winner'),
+(7,7,'Соколов','Дмитрий','Олегович','8','sokolov@example.invalid','+79130000007','online','https://consent.example.invalid/7.pdf',20,NULL,'participant'),
+(8,8,'Новикова','Ольга','Владимировна','10','novikova@example.invalid','+79130000008','offline','https://consent.example.invalid/8.pdf',75,'Стикерпак','prize_winner'),
+(9,9,'Морозов','Артём','Сергеевич','11','morozov@example.invalid','+79130000009','online','https://consent.example.invalid/9.pdf',88,'Кружка','winner'),
+(10,10,'Волкова','Екатерина','Дмитриевна','9','volkova@example.invalid','+79130000010','offline','https://consent.example.invalid/10.pdf',55,'Стикерпак','prize_winner'),
+(11,11,'Захаров','Никита','Алексеевич','10','zaharov@example.invalid','+79130000011','offline','https://consent.example.invalid/11.pdf',65,NULL,'participant');
 
 INSERT INTO master_class (name, description, target_age, max_participants, event_date, event_format, stream_url) VALUES
 ('Веб-программирование','Создание сайтов',16,30,'2026-11-01','offline',NULL),

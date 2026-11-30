@@ -15,8 +15,7 @@ BEGIN
             ('event_teacher', 'teacher_user'),
             ('event_reader', 'reader_user'),
             ('event_administrator', 'admin_user'),
-            ('event_registered', NULL),
-            ('career_signup', NULL)
+            ('event_registered', NULL)
         ) AS v(group_name, user_name)
     LOOP
         IF NOT EXISTS (
@@ -139,8 +138,7 @@ GRANT EXECUTE ON FUNCTION
     public.count_preferences(BIGINT)
 TO event_manager;
 
-ALTER ROLE career_signup LOGIN NOINHERIT;
-GRANT CONNECT ON DATABASE career_event_db TO event_reader, event_administrator, event_registered, career_signup;
+GRANT CONNECT ON DATABASE career_event_db TO event_reader, event_administrator, event_registered;
 GRANT USAGE ON SCHEMA public TO event_reader, event_administrator, event_registered;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO event_reader;
 REVOKE SELECT ON public.participant_consent FROM event_reader;

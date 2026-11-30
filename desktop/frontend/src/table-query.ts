@@ -31,20 +31,13 @@ export function bindTableQuery(
   meta: Meta,
   query: TableQuery,
   names: Record<string, string>,
-  labels: Record<string, string>,
   esc: (s: unknown) => string,
   apply: (filters: TableFilter[], sort: TableSort[]) => void,
 ) {
   const form = panel.querySelector("form")!;
   const columns = meta.columns;
-  const enumOptions: Record<string, string[]> = {
-    event_format: ["offline", "online"],
-    participation_format: ["offline", "online"],
-    certificate_type: ["participant", "winner", "prize_winner"],
-  };
   const options = (column: Column): Option[] | undefined =>
-    meta.options[column.name] ??
-    enumOptions[column.name]?.map((value) => ({ value, label: labels[value] }));
+    meta.options[column.name];
   const inputType = (column: Column): string => {
     if (column.type === "date") return "date";
     if (

@@ -1,4 +1,16 @@
 import type { Chart } from "./bridge";
+export const chartAxes: Record<string, [string, string]> = {
+  formats: ["Формат участия", "Участники, чел."],
+  cities: ["Город", "Участники, чел."],
+  schedule: ["Дата проведения", "Мастер-классы, шт."],
+  popular: ["Мастер-класс", "Предпочтения, шт."],
+  scores: ["Интервал баллов", "Участники, чел."],
+  priorities: ["Приоритет", "Предпочтения, шт."],
+};
+
+export const chartLabel = (label: string) =>
+  ({ online: "Онлайн", offline: "Очно" })[label] ?? label;
+
 const palette = [
   "#5C5FEF",
   "#11A4A0",
@@ -10,7 +22,7 @@ const palette = [
 ];
 export function renderChart(canvas: HTMLCanvasElement, chart: Chart) {
   const scale = window.devicePixelRatio || 1;
-  const width = Math.max(330, canvas.clientWidth || 520),
+  const width = Math.max(1, canvas.clientWidth),
     height = 280;
   canvas.width = width * scale;
   canvas.height = height * scale;
@@ -24,9 +36,7 @@ export function renderChart(canvas: HTMLCanvasElement, chart: Chart) {
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, width, height);
   const vals = chart.values.map(Number);
-  const labs = chart.labels.map(
-    (label) => ({ online: "Онлайн", offline: "Очно" })[label] ?? label,
-  );
+  const labs = chart.labels.map(chartLabel);
   if (!vals.length || vals.every((value) => value === 0)) {
     ctx.fillStyle = text;
     ctx.textAlign = "center";
@@ -72,7 +82,7 @@ export function renderChart(canvas: HTMLCanvasElement, chart: Chart) {
     });
     return;
   }
-  const left = 42,
+  const left = 61,
     right = 18,
     top = 22,
     bottom = 68;
@@ -92,6 +102,13 @@ export function renderChart(canvas: HTMLCanvasElement, chart: Chart) {
     ctx.stroke();
     ctx.fillText(String(k * step), left - 9, y + 4);
   }
+  const [category, measure] = chartAxes[chart.key];
+  ctx.save();
+  ctx.translate(15, top + h / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.fillText(measure, 0, 0);
+  ctx.restore();
   if (chart.kind === "line") {
     ctx.beginPath();
     ctx.strokeStyle = palette[0];
@@ -138,20 +155,24 @@ export function renderChart(canvas: HTMLCanvasElement, chart: Chart) {
       chart.kind === "line"
         ? left + (w * i) / Math.max(labs.length - 1, 1)
         : left + (w * (i + 0.5)) / Math.max(labs.length, 1);
+    const labelStep = Math.max(1, Math.ceil(labs.length * 36 / w));
+    if (i % labelStep !== 0) return;
     const short = s.length > 15 ? s.slice(0, 13) + "…" : s;
     const words = short.includes(" ") ? short.split(" ") : [short];
     ctx.fillText(
       words[0],
       x,
       top + h + 21,
-      Math.min((w / labs.length) * 0.9, 140),
+      Math.min((w * labelStep / labs.length) * 0.9, 140),
     );
     if (words.length > 1)
       ctx.fillText(
         words.slice(1).join(" ").slice(0, 15),
         x,
         top + h + 35,
-        Math.min((w / labs.length) * 0.9, 140),
+        Math.min((w * labelStep / labs.length) * 0.9, 140),
       );
   });
+  ctx.font = font;
+  ctx.fillText(category, left + w / 2, height - 12);
 }

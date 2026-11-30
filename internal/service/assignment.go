@@ -152,7 +152,7 @@ func (s *Service) Assign() (AssignmentSummary, error) {
 		FROM public.participant_preference r
 		JOIN public.participant p ON p.id=r.participant_id
 		JOIN public.master_class m ON m.id=r.master_class_id
-		WHERE p.participation_format=m.event_format ORDER BY r.participant_id, r.master_class_id`)
+		WHERE p.participation_format::text=m.event_format::text ORDER BY r.participant_id, r.master_class_id`)
 	if err != nil {
 		return summary, err
 	}

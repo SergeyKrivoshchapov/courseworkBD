@@ -5,23 +5,13 @@ import {
   type Row,
   type Meta,
   type Result,
+  type Chart,
   type Dashboard,
   type TableQuery,
 } from "./bridge.js";
-import { renderChart } from "./charts.js";
+import { chartAxes, chartLabel, renderChart } from "./charts.js";
 import { bindTableQuery } from "./table-query.js";
 const root = document.getElementById("app")!;
-const icons: Record<string, string> = {
-  home: "⌂",
-  table: "▤",
-  reference: "▦",
-  documents: "▤",
-  analytics: "◴",
-  settings: "⚙",
-  help: "?",
-  logout: "↪",
-  user: "◉",
-};
 const roleNames: Record<string, string> = {
   manager: "Руководитель мероприятия",
   coordinator: "Координатор мастер-классов",
@@ -58,6 +48,7 @@ const fieldNames: Record<string, string> = {
   master_class_id: "Мастер-класс",
   participant_id: "Участник",
   teacher_id: "Преподаватель",
+  volunteer_id: "Волонтёр",
   classroom_id: "Аудитория",
   room_number: "Аудитория",
   workplace_id: "Место работы",
@@ -81,7 +72,7 @@ let query: TableQuery = { search: "", filters: [], sort: [] };
 let displayedQuery: TableQuery | null = null;
 let page = 0;
 let timer: number | undefined;
-let lastDashboard: Dashboard | null = null;
+let stopObservingCharts: (() => void) | undefined;
 let reportSQL = "SELECT 1 AS проверка";
 let size = Math.max(
   12,
@@ -114,21 +105,6 @@ function loading(message = "Загрузка данных...") {
   const p = el("#work");
   if (p) p.innerHTML = `<div class="card card-pad">${esc(message)}</div>`;
 }
-const role = () => user?.role ?? "manager";
-const greeting = () =>
-  ({
-    administrator: "Администрирование мероприятия",
-    reader: "Просмотр данных мероприятия",
-    registered: "Каталог мастер-классов",
-    manager: "Управление мероприятием",
-    coordinator: "Организация мастер-классов",
-    registrar: "Регистрация участников",
-    volunteer: "Рабочее пространство волонтёра",
-    teacher: "Рабочее пространство преподавателя",
-  })[role()] || "Информационная система";
-function icon(name: string) {
-  return `<span style="width:19px;display:inline-block;text-align:center;font-size:17px">${icons[name] || "○"}</span>`;
-}
 function layout() {
   if (!user) return renderLogin();
   const menu = user.menu.filter((m) => m.read);
@@ -137,25 +113,11 @@ function layout() {
   );
   const navButton = (caption: string, action: string, active: boolean) =>
     `<button class="nav-btn ${active ? "active" : ""}" ${action}>${esc(caption)}</button>`;
-  let nav = navButton("Обзор", 'data-nav="home"', screen.kind === "home");
+  let nav = "";
   for (const top of roots) {
     const children = menu.filter((m) => m.parent === top.id);
     if (!children.length && !top.handler) continue;
-    if (top.id === 2) {
-      nav += navButton(
-        top.caption,
-        'data-nav="references"',
-        screen.item?.parent === 2,
-      );
-    } else if (top.id === 3) {
-      const query = children.find((c) => c.handler === "query");
-      if (query)
-        nav += navButton(
-          top.caption,
-          `data-id="${query.id}"`,
-          screen.kind === "query",
-        );
-    } else if ([1, 4, 5].includes(top.id)) {
+    if ([1, 2, 3, 4, 5].includes(top.id)) {
       const active = screen.item?.parent === top.id;
       nav += `<details class="nav-dropdown">
         <summary class="nav-btn ${active ? "active" : ""}">${esc(top.caption)} <span aria-hidden="true">▾</span></summary>
@@ -169,17 +131,18 @@ function layout() {
       );
     }
   }
+  const accountRole = roleNames[user.role] || user.role;
   root.innerHTML = `<div class="app-layout">
     <header class="app-header">
       <div class="brand"><div class="brand-icon">CE</div><span class="brand-text">CareerEvent</span></div>
       <nav class="main-nav" aria-label="Главное меню">${nav}</nav>
+      <div class="header-account" title="${esc(user.username)} · ${esc(accountRole)}">
+        <span class="account-initials" aria-hidden="true">${esc(user.username.slice(0, 2).toUpperCase())}</span>
+        <span class="account-label"><b>${esc(user.username)}</b><small>${esc(accountRole)}</small></span>
+      </div>
     </header>
     <main class="main">
-      <div class="topbar">
-        <div class="breadcrumbs">CareerEvent / <b id="crumb">Обзор</b></div>
-        <div class="top-right"><span class="account-name">${esc(user.username)}</span><span class="tag">${esc(roleNames[user.role] || user.role)}</span></div>
-      </div>
-      <div class="page fade" id="${screen.item?.parent === 2 ? "behind-work" : "work"}"></div>
+      ${screen.item?.parent === 2 ? `<div class="references-page"><nav aria-label="Справочники">${menu.filter((m) => m.parent === 2).map((item) => navButton(item.caption, `data-id="${item.id}"`, screen.item?.id === item.id)).join("")}</nav><section class="page" id="work"></section></div>` : '<div class="page fade" id="work"></div>'}
     </main>
   </div>`;
   const dropdowns = Array.from(
@@ -204,39 +167,6 @@ function layout() {
       if (!dropdown.contains(event.target as Node)) dropdown.open = false;
     }
   });
-  if (screen.item?.parent === 2) {
-    const refs = menu.filter((m) => m.parent === 2);
-    root.insertAdjacentHTML(
-      "beforeend",
-      `<dialog class="reference-window" aria-label="Справочники"><header><strong>Справочники</strong><button class="button" id="close-reference">Закрыть</button></header><div class="reference-body"><nav>${refs.map((r) => `<button class="button ${r.id === screen.item?.id ? "primary" : ""}" data-ref="${r.id}">${esc(r.caption)}</button>`).join("")}</nav><section class="page" id="work"></section></div></dialog>`,
-    );
-    const dialog = root.querySelector<HTMLDialogElement>("dialog")!;
-    dialog.showModal();
-    const close = () => navigate({ kind: "home" });
-    dialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      close();
-    });
-    el("#close-reference")!.onclick = close;
-    dialog.querySelectorAll<HTMLButtonElement>("[data-ref]").forEach(
-      (btn) =>
-        (btn.onclick = () =>
-          navigate({
-            kind: "table",
-            item: refs.find((r) => r.id === Number(btn.dataset.ref))!,
-          })),
-    );
-  }
-  document.querySelectorAll<HTMLButtonElement>("[data-nav]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        if (b.dataset.nav === "references") {
-          navigate({ kind: "table", item: menu.find((m) => m.parent === 2)! });
-        } else {
-          navigate({ kind: "home" });
-        }
-      }),
-  );
   document.querySelectorAll<HTMLButtonElement>("[data-id]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -250,49 +180,38 @@ function layout() {
   );
   renderScreen();
 }
-function renderLogin(registration = false, notice = "", login = "") {
-  root.innerHTML = `<main class="login"><form class="auth-form" id="login-form">
+function renderLogin() {
+  root.innerHTML = `<main class="login"><form class="auth-form" id="login-form" novalidate>
  <div class="login-brand"><div class="brand-icon">CE</div><span>CareerEvent<small>Профориентация НГТУ</small></span></div>
- <h1>${registration ? "Регистрация" : "Вход в систему"}</h1>
- ${registration ? "<p>Логин из 3–31 латинских символов. Пароль от 10 символов, с буквой и цифрой. После регистрации доступен каталог мастер-классов.</p>" : ""}
- <div class="form-item"><label for="username">Логин</label><input class="field" id="username" autocomplete="username" value="${esc(login)}" required></div>
- <div class="form-item"><label for="password">Пароль</label><input class="field" type="password" id="password" autocomplete="${registration ? "new-password" : "current-password"}" required></div>
- <div id="auth-error" role="status">${notice ? `<p class="notice">${esc(notice)}</p>` : ""}</div>
- <button class="button primary login-button" type="submit">${registration ? "Создать учётную запись" : "Войти"}</button>
- <button class="button login-button" type="button" id="switch-auth">${registration ? "Вернуться ко входу" : "Зарегистрироваться"}</button>
+ <h1>Вход в систему</h1>
+ <div class="form-item"><label for="username">Логин</label><input class="field" id="username" autocomplete="username" required></div>
+ <div class="form-item"><label for="password">Пароль</label><input class="field" type="password" id="password" autocomplete="current-password" required></div>
+ <div id="auth-error" role="status"></div>
+ <button class="button primary login-button" type="submit">Войти</button>
  </form></main>`;
   const form = root.querySelector<HTMLFormElement>("#login-form")!;
-  const switchButton = root.querySelector<HTMLButtonElement>("#switch-auth")!;
-  switchButton.onclick = () =>
-    renderLogin(!registration, "", input("#username")!.value.trim());
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const b = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
-    b.disabled = switchButton.disabled = true;
+    b.disabled = true;
     const username = input("#username")!.value.trim(),
       password = input("#password")!.value;
     try {
-      if (registration) {
-        await api<void>("Register", username, password);
-        renderLogin(
-          false,
-          "Учётная запись создана. Введите пароль для входа.",
-          username,
-        );
-      } else {
-        user = await api<LoginInfo>("Login", username, password);
-        screen = { kind: "home" };
-        layout();
-      }
+      user = await api<LoginInfo>("Login", username, password);
+      const first = user.menu.find((item) => item.read && item.handler === "table");
+      if (first) navigate({ kind: "table", item: first });
+      else navigate({ kind: "help" });
     } catch (e) {
       form.querySelector("#auth-error")!.innerHTML =
         `<div class="err">${esc(errView(e))}</div>`;
     } finally {
-      b.disabled = switchButton.disabled = false;
+      b.disabled = false;
     }
   });
 }
 function navigate(to: { kind: string; item?: Menu }) {
+  stopObservingCharts?.();
+  stopObservingCharts = undefined;
   if (timer !== undefined) {
     clearInterval(timer);
     timer = undefined;
@@ -309,13 +228,11 @@ function navigate(to: { kind: string; item?: Menu }) {
   result = { columns: [], rows: [], total: 0 };
   layout();
 }
-function header(title: string, description: string, kicker: string) {
-  el("#crumb")!.textContent = title;
-  return `${kicker ? `<div class="kicker">${esc(kicker)}</div>` : ""}<h1>${esc(title)}</h1>${description ? `<p class="lead">${esc(description)}</p>` : ""}`;
+function header(title: string) {
+  return `<h1>${esc(title)}</h1>`;
 }
 function renderScreen() {
-  if (screen.kind === "home") home();
-  else if (screen.kind === "assignment") assignment();
+  if (screen.kind === "assignment") assignment();
   else if (screen.kind === "table") void tableScreen();
   else if (screen.kind === "report" || screen.kind === "query")
     void docScreen();
@@ -325,34 +242,7 @@ function renderScreen() {
   else if (screen.kind === "help") help();
   else if (screen.kind === "about") about();
   else if (screen.kind === "logout") void logout();
-  else home();
-}
-function home() {
-  const r = user!;
-  const tables = r.menu.filter((m) => m.parent === 1 && m.handler === "table");
-  const refs = r.menu.filter((m) => m.parent === 2);
-  el("#work")!.innerHTML =
-    header(
-      greeting(),
-      "Информационная система профориентационного мероприятия",
-      "",
-    ) +
-    `<h2>Таблицы</h2><div class="workspace-grid">${tables
-      .map(
-        (m) => `
- <button class="card workspace-tile" data-quick="${m.id}"><span class="tile-icon">${icon("table")}</span><strong>${esc(m.caption)}</strong><span class="muted">${m.update ? "Просмотр и редактирование" : "Просмотр"} →</span></button>
- `,
-      )
-      .join(
-        "",
-      )}${refs.length ? `<button class="card workspace-tile" data-quick="${refs[0].id}"><span class="tile-icon">${icon("reference")}</span><strong>Справочники</strong><span class="muted">Доступно: ${refs.length} →</span></button>` : ""}</div>`;
-  document.querySelectorAll<HTMLButtonElement>("[data-quick]").forEach(
-    (b) =>
-      (b.onclick = () => {
-        const item = r.menu.find((x) => x.id === Number(b.dataset.quick))!;
-        navigate({ kind: "table", item });
-      }),
-  );
+  else help();
 }
 async function tableScreen() {
   const m = screen.item!,
@@ -367,8 +257,7 @@ async function tableScreen() {
   } catch (e) {
     if (work.isConnected)
       work.innerHTML =
-        header(m.caption, "Просмотр данных", "") +
-        `<div class="err">${esc(errView(e))}</div>`;
+        header(m.caption) + `<div class="err">${esc(errView(e))}</div>`;
   }
 }
 const displayValues: Record<string, string> = {
@@ -411,7 +300,7 @@ function sortIndicator(column: string, order: TableQuery["sort"]) {
   return order.length > 1 ? `${arrow}${index + 1}` : arrow;
 }
 
-const exportFormats = ["csv", "xlsx"] as const;
+const exportFormats = ["csv"] as const;
 function exportButtons(disabled = false) {
   return exportFormats
     .map(
@@ -440,7 +329,7 @@ async function saveExport(
 
 function mountTable(work: HTMLElement, item: Menu, tableMeta: Meta) {
   work.innerHTML =
-    header(item.caption, "", "") +
+    header(item.caption) +
     `
     <div class="toolbar">
       <form class="row" id="search-form">
@@ -469,7 +358,6 @@ function mountTable(work: HTMLElement, item: Menu, tableMeta: Meta) {
       tableMeta,
       query,
       fieldNames,
-      displayValues,
       esc,
       (filters, sort) => update({ ...query, filters, sort }),
     );
@@ -573,11 +461,7 @@ async function refreshTable() {
 async function assignment() {
   const work = el("#work")!;
   work.innerHTML =
-    header(
-      "Распределение участников",
-      "Подбирает каждому участнику один мастер-класс с учётом приоритетов, формата и числа очных мест.",
-      "",
-    ) +
+    header("Распределение участников") +
     '<div class="card card-pad"><button class="button primary" id="assign">Пересчитать назначения</button><div id="assignment-state" role="status"></div></div><div id="assignment-results" class="spaced"></div>';
   const results = work.querySelector("#assignment-results")!;
   const status = work.querySelector("#assignment-state")!;
@@ -655,33 +539,28 @@ function editDialog(row: Row | null, isNew: boolean) {
   const cols = tableMeta.columns.filter(
     (c) => !(c.identity || (c.primary && !isNew)),
   );
-  const enums: Record<string, string[]> = {
-    event_format: ["offline", "online"],
-    participation_format: ["offline", "online"],
-    certificate_type: ["participant", "winner", "prize_winner"],
-  };
   const fields = cols
     .map((c) => {
       const val = String(row?.[c.name] ?? (isNew ? defaults(c.name) : ""));
       let control: string;
-      const options =
-        tableMeta.options[c.name] ??
-        enums[c.name]?.map((value) => ({ value, label: displayValues[value] }));
+      const options = tableMeta.options[c.name];
       const attrs = `class="field" id="record-${esc(c.name)}" name="${esc(c.name)}" ${!c.nullable && !c.default ? "required" : ""}`;
+      const maxlength = c.maxLength > 0 ? `maxlength="${c.maxLength}"` : "";
       if (options) {
         control = `<select ${attrs}><option value="">${c.nullable ? "—" : "Выберите…"}</option>${options.map((o) => `<option value="${esc(o.value)}" ${o.value === val ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
       } else if (c.name === "description" || c.name === "consent_url") {
-        control = `<textarea rows="2" ${attrs}>${esc(val)}</textarea>`;
+        control = `<textarea rows="2" ${attrs} ${maxlength}>${esc(val)}</textarea>`;
       } else {
+        const decimal = /^(numeric|real|double precision)/.test(c.type);
         const type =
           c.name === "event_date"
             ? "date"
             : c.name === "email"
               ? "email"
-              : c.type.includes("int") || c.type.includes("numeric")
+              : /^(smallint|integer|bigint)/.test(c.type) || decimal
                 ? "number"
                 : "text";
-        control = `<input type="${type}" ${attrs} ${c.type.includes("numeric") ? 'step="0.01"' : ""} value="${esc(val)}">`;
+        control = `<input type="${type}" ${attrs} ${decimal ? 'step="any"' : ""} ${maxlength} value="${esc(val)}">`;
       }
       return `<div class="form-item"><label for="record-${esc(c.name)}">${esc(fieldNames[c.name] || c.name)}${!c.nullable ? " *" : ""}</label>${control}</div>`;
     })
@@ -761,11 +640,7 @@ async function docScreen() {
   const work = el("#work")!;
   const reports = user!.menu.filter((item) => item.handler === "report");
   work.innerHTML =
-    header(
-      "Документы",
-      "Выберите готовый шаблон или составьте SQL-запрос.",
-      "",
-    ) +
+    header("Документы") +
     `<div class="card card-pad"><div class="toolbar"><div class="row"><label for="report-list">Шаблон</label><select class="field" id="report-list"><option value="">Свой запрос</option>${reports.map((m) => `<option value="${esc(m.entity)}">${esc(m.caption)}</option>`).join("")}</select></div><button class="button primary" id="report-btn">Выполнить</button></div><label for="query-text">SQL-запрос</label><textarea class="sql-box" id="query-text" spellcheck="false">${esc(reportSQL)}</textarea><div class="row spaced">${exportButtons(true)}<span class="muted" id="report-status" role="status"></span></div></div><div class="spaced" id="report-results"></div>`;
   const select = work.querySelector<HTMLSelectElement>("#report-list")!;
   const query = work.querySelector<HTMLTextAreaElement>("#query-text")!;
@@ -776,7 +651,7 @@ async function docScreen() {
   let data: Result | null = null;
   let template = "";
   let templateSQL = "";
-  select.onchange = async () => {
+  const selectTemplate = async () => {
     template = select.value;
     button.disabled = select.disabled = true;
     downloads.forEach((button) => (button.disabled = true));
@@ -786,13 +661,16 @@ async function docScreen() {
       templateSQL = template ? await api<string>("ReportSQL", template) : "";
       query.value = templateSQL || reportSQL;
       status.textContent = "";
+      return true;
     } catch (e) {
       status.textContent = errView(e);
+      return false;
     } finally {
       button.disabled = select.disabled = false;
     }
   };
-  button.onclick = async () => {
+  select.onchange = () => void selectTemplate();
+  const execute = async () => {
     button.disabled = select.disabled = true;
     downloads.forEach((button) => (button.disabled = true));
     status.textContent = "Выполняется…";
@@ -813,6 +691,7 @@ async function docScreen() {
       button.disabled = select.disabled = false;
     }
   };
+  button.onclick = () => void execute();
   downloads.forEach((button) => {
     button.onclick = () => {
       if (data)
@@ -825,94 +704,127 @@ async function docScreen() {
         );
     };
   });
+  if (screen.kind === "report" && screen.item) {
+    select.value = screen.item.entity;
+    if (await selectTemplate() && work.isConnected) await execute();
+  }
 }
 let filterFrom = "",
   filterTo = "";
-async function analyticsScreen() {
-  el("#work")!.innerHTML =
-    header(
-      "Аналитика мероприятия",
-      "Динамические показатели и графики по данным PostgreSQL",
-      "ДАННЫЕ И АНАЛИТИКА",
-    ) +
-    `<div class="toolbar"><div class="filters"><label>Период мероприятий:</label><input type="date" class="field" id="period-from" value="${esc(filterFrom)}"><span class="muted">—</span><input type="date" class="field" id="period-to" value="${esc(filterTo)}"><button class="button primary" id="filter-btn">Применить</button><button class="button" id="reset-btn">Сбросить</button></div><button class="button" id="refresh-btn">⟳ Обновить</button></div><div class="cards" id="totals"></div><div id="chart-container" class="charts"><div class="card card-pad">Загрузка аналитики...</div></div><p class="footer-note" id="updated-note">Фильтр по датам применяется к мастер-классам, поскольку у участников в существующей модели нет поля даты регистрации. Остальные показатели отображаются за весь период. Автообновление каждые 15 секунд.</p>`;
-  document.getElementById("filter-btn")!.onclick = () => {
-    filterFrom = input("#period-from")!.value;
-    filterTo = input("#period-to")!.value;
-    void updateDashboard();
+function analyticsScreen() {
+  const work = el("#work")!;
+  work.innerHTML =
+    header("Аналитика мероприятия") +
+    `<div class="toolbar"><div class="filters" role="group" aria-label="Период мероприятий"><label for="period-from">Период мероприятий:</label><input type="date" class="field" id="period-from" aria-label="Начало периода" value="${esc(filterFrom)}"><span class="muted">—</span><input type="date" class="field" id="period-to" aria-label="Конец периода" value="${esc(filterTo)}"><button class="button primary" id="filter-btn">Применить</button><button class="button" id="reset-btn">Сбросить</button></div><button class="button" id="refresh-btn">⟳ Обновить</button></div><div id="analytics-error" role="status"></div><div class="cards" id="totals"></div><div id="chart-container" class="charts"><div class="card card-pad">Загрузка аналитики…</div></div><p class="footer-note" id="updated-note"></p>`;
+  const grid = work.querySelector("#chart-container")!;
+  const totals = work.querySelector("#totals")!;
+  const status = work.querySelector("#analytics-error")!;
+  const updated = work.querySelector("#updated-note")!;
+  const from = input("#period-from")!;
+  const to = input("#period-to")!;
+  const canvases = new Map<HTMLCanvasElement, Chart>();
+  const observer = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      const canvas = target as HTMLCanvasElement;
+      const chart = canvases.get(canvas);
+      if (chart && canvas.clientWidth) renderChart(canvas, chart);
+    }
+  });
+  let request = 0;
+  let displayed = "";
+  let disposed = false;
+
+  const refresh = async () => {
+    const current = ++request;
+    try {
+      const data = await api<Dashboard>("Analytics", filterFrom, filterTo);
+      if (disposed || current !== request) return;
+      const signature = JSON.stringify([filterFrom, filterTo, data.charts]);
+      if (signature !== displayed) {
+        renderDashboard(data, grid, totals, canvases, observer);
+        displayed = signature;
+      }
+      status.textContent = "";
+      const time = new Date(data.updated).toLocaleTimeString("ru-RU");
+      updated.textContent = `Обновлено в ${time}`;
+    } catch (e) {
+      if (disposed || current !== request) return;
+      if (!displayed) grid.textContent = "";
+      const message = displayed ? "Показаны последние загруженные данные. " : "";
+      status.innerHTML = `<div class="err">${esc(message + errView(e))}</div>`;
+    }
   };
-  document.getElementById("reset-btn")!.onclick = () => {
-    filterFrom = "";
-    filterTo = "";
-    input("#period-from")!.value = "";
-    input("#period-to")!.value = "";
-    void updateDashboard();
+  work.querySelector<HTMLButtonElement>("#filter-btn")!.onclick = () => {
+    if ((from.value && !from.checkValidity()) || (to.value && !to.checkValidity()) ||
+        (from.value && to.value && from.value > to.value)) {
+      status.innerHTML = '<div class="err">Укажите корректный период: дата начала должна быть не позже даты окончания.</div>';
+      return;
+    }
+    filterFrom = from.value;
+    filterTo = to.value;
+    void refresh();
   };
-  document.getElementById("refresh-btn")!.onclick = () =>
-    void updateDashboard();
-  await updateDashboard();
-  if (screen.kind === "analytics")
-    timer = window.setInterval(() => void updateDashboard(true), 15000);
+  work.querySelector<HTMLButtonElement>("#reset-btn")!.onclick = () => {
+    filterFrom = from.value = "";
+    filterTo = to.value = "";
+    void refresh();
+  };
+  work.querySelector<HTMLButtonElement>("#refresh-btn")!.onclick = () => void refresh();
+  timer = window.setInterval(() => void refresh(), 15000);
+  stopObservingCharts = () => {
+    disposed = true;
+    observer.disconnect();
+  };
+  void refresh();
 }
-let analyticsRequest = 0;
-async function updateDashboard(silent = false) {
-  const work = el("#work");
-  const request = ++analyticsRequest;
-  try {
-    lastDashboard = await api<Dashboard>("Analytics", filterFrom, filterTo);
-    if (!work?.isConnected || request !== analyticsRequest) return;
-    const data = lastDashboard;
-    const format = data.charts.find((c) => c.key === "formats")!;
-    const city = data.charts.find((c) => c.key === "cities")!;
-    const workshops = data.charts.find((c) => c.key === "schedule")!;
-    const total = (a: number[]) => a.reduce((s, x) => s + Number(x), 0);
-    el("#totals")!.innerHTML =
-      `<div class="card stat"><div class="ico">◉</div><h2>${total(format.values)}</h2><p>Участников всего</p></div><div class="card stat"><div class="ico">▤</div><h2>${total(workshops.values)}</h2><p>Мастер-классов в периоде</p></div><div class="card stat"><div class="ico">⌂</div><h2>${city.labels.length}</h2><p>Городов в топ-10</p></div><div class="card stat"><div class="ico">⟳</div><h2>15 с</h2><p>Интервал обновления</p></div>`;
-    el("#chart-container")!.innerHTML = data.charts
-      .map(
-        (c) =>
-          `<div class="card chart-card"><div class="row" style="justify-content:space-between"><div><h3>${esc(c.title)}</h3><div class="card-sub">${c.dated ? "С учётом выбранного периода" : "За всё время"}</div></div></div><canvas id="chart-${esc(c.key)}"></canvas><div class="chart-footer"><span>Источник: PostgreSQL · агрегированный запрос</span><div class="row"><button class="button" data-png="${esc(c.key)}">PNG</button><button class="button" data-pdf="${esc(c.key)}">PDF</button></div></div></div>`,
-      )
-      .join("");
-    data.charts.forEach((c) => {
-      const canvas = document.getElementById(
-        "chart-" + c.key,
-      ) as HTMLCanvasElement;
-      renderChart(canvas, c);
-    });
-    document
-      .querySelectorAll<HTMLButtonElement>("[data-png],[data-pdf]")
-      .forEach(
-        (b) =>
-          (b.onclick = async () => {
-            const key = b.dataset.png || b.dataset.pdf!;
-            const type = b.dataset.png ? "png" : "pdf";
-            const c = document.getElementById(
-              "chart-" + key,
-            ) as HTMLCanvasElement;
-            try {
-              if (
-                await api<boolean>(
-                  "ExportChart",
-                  key,
-                  c.toDataURL("image/png"),
-                  type,
-                )
-              )
-                toast("График экспортирован");
-            } catch (e) {
-              toast(errView(e));
-            }
-          }),
-      );
-    const time = new Date(data.updated).toLocaleTimeString("ru-RU");
-    el("#updated-note")!.innerHTML =
-      `Обновлено: ${esc(time)}. Фильтр применяется только к мероприятиям (event_date). У участников отсутствует дата регистрации, их статистика показана за весь период. Автоматическое обновление каждые 15 секунд.`;
-  } catch (e) {
-    if (!silent && work?.isConnected && request === analyticsRequest)
-      work.querySelector("#chart-container")!.innerHTML =
-        `<div class="err">${esc(errView(e))}</div>`;
+function renderDashboard(
+  data: Dashboard,
+  grid: Element,
+  totals: Element,
+  canvases: Map<HTMLCanvasElement, Chart>,
+  observer: ResizeObserver,
+) {
+  const format = data.charts.find((c) => c.key === "formats")!;
+  const city = data.charts.find((c) => c.key === "cities")!;
+  const workshops = data.charts.find((c) => c.key === "schedule")!;
+  const total = (values: number[]) => values.reduce((sum, value) => sum + value, 0);
+  totals.innerHTML =
+    `<div class="card stat"><div class="ico">◉</div><h2>${total(format.values)}</h2><p>Участников всего</p></div><div class="card stat"><div class="ico">▤</div><h2>${total(workshops.values)}</h2><p>Мастер-классов в периоде</p></div><div class="card stat"><div class="ico">⌂</div><h2>${city.labels.length}</h2><p>Городов в топ-10</p></div>`;
+  const open = new Set(
+    Array.from(grid.querySelectorAll<HTMLDetailsElement>("details[open]"), (detail) => detail.dataset.chart),
+  );
+  observer.disconnect();
+  canvases.clear();
+  const period = filterFrom || filterTo
+    ? `Период: ${filterFrom || "…"} — ${filterTo || "…"}`
+    : "За всё время";
+  grid.innerHTML = data.charts.map((chart) => {
+    const key = esc(chart.key);
+    const [category, measure] = chartAxes[chart.key];
+    const items = chart.labels.map((label, index) =>
+      `<tr><th scope="row">${esc(chartLabel(label))}</th><td>${esc(chart.values[index].toLocaleString("ru-RU"))}</td></tr>`,
+    ).join("");
+    return `<section class="card chart-card" data-chart-card="${key}"><h3 id="chart-title-${key}">${esc(chart.title)}</h3><div class="card-sub">${esc(chart.dated ? period : "За всё время")}</div><canvas id="chart-${key}" role="img" aria-labelledby="chart-title-${key}"></canvas><div class="chart-footer"><div class="row"><button class="button" data-png="${key}">PNG</button><button class="button" data-pdf="${key}">PDF</button></div></div><details class="chart-details" data-chart="${key}" ${open.has(chart.key) ? "open" : ""}><summary>Данные графика</summary>${items ? `<div class="chart-data"><table><thead><tr><th scope="col">${esc(category)}</th><th scope="col">${esc(measure)}</th></tr></thead><tbody>${items}</tbody></table></div>` : '<p class="muted">Нет данных за выбранный период</p>'}</details></section>`;
+  }).join("");
+  for (const chart of data.charts) {
+    const canvas = document.getElementById("chart-" + chart.key) as HTMLCanvasElement;
+    canvases.set(canvas, chart);
+    renderChart(canvas, chart);
+    observer.observe(canvas);
   }
+  grid.querySelectorAll<HTMLButtonElement>("[data-png],[data-pdf]").forEach((button) => {
+    button.onclick = async () => {
+      const key = button.dataset.png || button.dataset.pdf!;
+      const type = button.dataset.png ? "png" : "pdf";
+      const canvas = document.getElementById("chart-" + key) as HTMLCanvasElement;
+      try {
+        if (await api<boolean>("ExportChart", key, canvas.toDataURL("image/png"), type))
+          toast("График экспортирован");
+      } catch (e) {
+        toast(errView(e));
+      }
+    };
+  });
 }
 function applySettings() {
   document.documentElement.style.fontSize = size + "px";
@@ -925,7 +837,7 @@ function applySettings() {
 }
 function settings() {
   el("#work")!.innerHTML =
-    header("Настройки", "Параметры сохраняются на этом компьютере.", "") +
+    header("Настройки") +
     `
  <form class="card card-pad about" id="settings-form">
  <div class="form-item"><label for="font-size">Размер текста</label><input class="field" id="font-size" type="number" min="12" max="20" value="${size}" required></div>
@@ -948,11 +860,7 @@ function settings() {
 }
 function password() {
   el("#work")!.innerHTML =
-    header(
-      "Сменить пароль",
-      "Изменение пароля текущей учётной записи PostgreSQL",
-      "РАЗНОЕ",
-    ) +
+    header("Сменить пароль") +
     `<div class="card card-pad about"><form id="pass-form"><div class="form-item"><label>Старый пароль</label><input class="field" type="password" id="old-password" required></div><div class="form-item"><label>Новый пароль (не менее 10 символов)</label><input class="field" type="password" id="new-password" minlength="10" required></div><div class="form-item"><label>Повтор нового пароля</label><input class="field" type="password" id="repeat-password" required></div><div id="pass-error"></div><button class="button primary" type="submit">Изменить пароль</button></form></div>`;
   el("#pass-form")!.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -975,13 +883,13 @@ function password() {
 function help() {
   const steps = [
     [
-      "Вход и регистрация",
-      "Введите логин и пароль. Чтобы создать учётную запись, нажмите «Зарегистрироваться». Новой записи доступен каталог мастер-классов.",
+      "Вход в систему",
+      "Введите выданные логин и пароль. При ошибке под полями появится причина.",
       "01_login",
     ],
     [
       "Список таблиц",
-      "Откройте таблицу с главной страницы или из меню «Таблицы». Чтобы найти запись, введите часть имени, города или другого значения и нажмите Enter. Щелчок по заголовку переключает сортировку. В панели «Фильтры и сортировка» можно объединить несколько условий и задать порядок столбцов. CSV и XLSX выгружают все найденные записи.",
+      "Откройте таблицу из меню «Таблицы». Чтобы найти запись, введите часть имени, города или другого значения и нажмите Enter. Щелчок по заголовку переключает сортировку. В панели «Фильтры и сортировка» можно объединить несколько условий и задать порядок столбцов. CSV выгружает все найденные записи.",
       "02_tables",
     ],
     [
@@ -991,7 +899,7 @@ function help() {
     ],
     [
       "Справочники",
-      "Откройте «Справочники». В диалоге слева выберите нужный справочник. Руководитель может создавать, изменять и удалять записи.",
+      "В меню «Справочники» выберите нужный пункт. Он откроется на странице справочников. Переключайте списки в левой колонке.",
       "03_references",
     ],
     [
@@ -1001,18 +909,13 @@ function help() {
     ],
     [
       "Документы",
-      "Выберите шаблон или введите один SELECT либо WITH. Нажмите «Выполнить», затем выберите CSV или XLSX. CSV сохраняется в UTF-8 с разделителем «точка с запятой».",
+      "Откройте нужный шаблон через меню «Документы» или выберите «Конструктор SQL» и введите SELECT либо WITH. После выполнения сохраните результат кнопкой CSV.",
       "05_documents",
     ],
     [
       "Аналитика",
-      "Укажите границы периода и нажмите «Применить». Сохраните видимый график кнопкой PNG. Пометка под заголовком графика показывает, применён ли период.",
+      "Укажите границы периода и нажмите «Применить». Раскройте «Данные графика», чтобы увидеть точные значения. Кнопки PNG и PDF сохраняют выбранный график.",
       "06_analytics",
-    ],
-    [
-      "Регистрация",
-      "Нажмите «Зарегистрироваться». После создания записи вернитесь ко входу и введите пароль.",
-      "09_registration",
     ],
     [
       "Подтверждение удаления",
@@ -1036,17 +939,13 @@ function help() {
     ],
   ];
   el("#work")!.innerHTML =
-    header("Руководство пользователя", "", "") +
-    `<div class="card card-pad help-content">${steps.map(([title, body, img]) => `<section><h2>${title}</h2><p>${body}</p><img loading="lazy" src="./manual/${img}.png" alt="${title}"></section>`).join("")}<h2>Ошибки</h2><p>Если вход недоступен, проверьте логин, пароль и запуск PostgreSQL. Сообщение об ограничении роли означает, что операция недоступна вашей записи. При ошибке связей удалите зависимые записи или выберите другой справочник. Для пустого отчёта уточните фильтр или исходные данные.</p></div>`;
+    header("Руководство пользователя") +
+    `<div class="card card-pad help-content"><nav aria-label="Оглавление"><h2>Оглавление</h2><ol>${steps.map(([title], i) => `<li><a href="#help-${i}">${title}</a></li>`).join("")}<li><a href="#help-errors">Ошибки</a></li></ol></nav>${steps.map(([title, body, img], i) => `<section id="help-${i}"><h2>${title}</h2><p>${body}</p>${img ? `<img loading="lazy" src="./manual/${img}.png" alt="${title}">` : ""}</section>`).join("")}<h2 id="help-errors">Ошибки</h2><p>Если вход недоступен, проверьте логин, пароль и запуск PostgreSQL. Сообщение об ограничении роли означает, что операция недоступна вашей записи. При ошибке связей удалите зависимые записи или выберите другой справочник. Для пустого отчёта уточните фильтр или исходные данные.</p></div>`;
 }
 function about() {
   el("#work")!.innerHTML =
-    header(
-      "О программе",
-      "Визитная карточка программного продукта",
-      "СПРАВКА",
-    ) +
-    `<div class="card card-pad about"><div class="brand-icon">CE</div><h2>CareerEvent</h2><p>Версия 2.0 · 2026</p><p>Информационная система профориентационного мероприятия для НГТУ, вариант 31.</p><p><b>Технологии:</b> Go, cgo, динамические библиотеки, TypeScript, Wails, PostgreSQL, HTML Canvas.</p><p><b>Модули:</b> tables, references, documents, analytics, utilities.</p><p><b>Разработка:</b> учебная работа по дисциплине «Базы данных».</p></div>`;
+    header("О программе") +
+    `<div class="card card-pad about"><div class="brand-icon">CE</div><h2>CareerEvent</h2><p>Версия 2.0 · 2026</p><p>Информационная система профориентационного мероприятия для НГТУ, вариант 31.</p><p><b>Технологии:</b> Go, cgo, динамические библиотеки, TypeScript, Wails, PostgreSQL, HTML Canvas.</p><p><b>Модули:</b> tables, references, documents, analytics, utilities.</p></div>`;
 }
 async function logout() {
   await api<void>("Logout");

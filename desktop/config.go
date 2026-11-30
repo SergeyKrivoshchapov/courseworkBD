@@ -9,7 +9,7 @@ import (
 )
 
 type connectionConfig struct {
-	host, port, database, ssl, signupPassword string
+	host, port, database, ssl string
 }
 
 func readConnectionConfig() (connectionConfig, error) {
@@ -50,10 +50,9 @@ func readConnectionConfig() (connectionConfig, error) {
 		return fallback
 	}
 	return connectionConfig{
-		host:           get("CAREER_DB_HOST", "127.0.0.1"),
-		port:           get("CAREER_DB_PORT", "5433"),
-		database:       get("CAREER_DB_NAME", "career_event_db"),
-		ssl:            get("CAREER_DB_SSL", "prefer"),
-		signupPassword: get("CAREER_SIGNUP_PASSWORD", ""),
+		host:     get("CAREER_DB_HOST", "127.0.0.1"),
+		port:     get("CAREER_DB_PORT", "5433"),
+		database: get("CAREER_DB_NAME", "career_event_db"),
+		ssl:      get("CAREER_DB_SSL", "prefer"),
 	}, nil
 }

@@ -44,13 +44,6 @@ func (a *DesktopApp) Login(user, pass string) (service.LoginInfo, error) {
 	}
 	return info, err
 }
-func (a *DesktopApp) Register(user, pass string) error {
-	if a.configError != nil {
-		return a.configError
-	}
-	c := a.config
-	return a.service.Register(c.host, c.port, c.database, c.ssl, c.signupPassword, user, pass)
-}
 func (a *DesktopApp) Logout() {
 	a.service.Logout()
 	runtime.WindowUnmaximise(a.ctx)

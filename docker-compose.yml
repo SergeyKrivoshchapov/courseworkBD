@@ -6,18 +6,19 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
       POSTGRES_DB: career_event_db
-      CAREER_DEMO_PASSWORD: ${CAREER_DEMO_PASSWORD:-}
-      CAREER_SIGNUP_PASSWORD: ${CAREER_SIGNUP_PASSWORD:-}
     ports:
       - "127.0.0.1:${CAREER_DB_PORT:-5433}:5432"
     volumes:
       - postgres-v2:/var/lib/postgresql/data
+      - ./sql:/opt/career/sql:ro
+      - ./sql/types.sql:/docker-entrypoint-initdb.d/00-types.sql:ro
       - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./sql/functions.sql:/docker-entrypoint-initdb.d/02-functions.sql:ro
+      - ./sql/read_models.sql:/docker-entrypoint-initdb.d/02-views.sql:ro
       - ./sql/data.sql:/docker-entrypoint-initdb.d/03-data.sql:ro
       - ./sql/roles.sql:/docker-entrypoint-initdb.d/04-roles.sql:ro
       - ./sql/bootstrap_app.sql:/docker-entrypoint-initdb.d/05-application.sql:ro
-      - ./sql/demo_accounts.sql:/docker-entrypoint-initdb.d/06-accounts.sql:ro
+      - ./sql/authentication.sql:/docker-entrypoint-initdb.d/06-authentication.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d career_event_db"]
       interval: 2s

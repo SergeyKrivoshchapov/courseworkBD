@@ -14,7 +14,7 @@ func TestPostgreSQLScenarios(t *testing.T) {
 	if port == "" {
 		t.Skip("set CAREER_TEST_PORT for a disposable initialized PostgreSQL")
 	}
-	pass, signup := os.Getenv("CAREER_TEST_PASSWORD"), os.Getenv("CAREER_TEST_SIGNUP")
+	pass := os.Getenv("CAREER_TEST_PASSWORD")
 	s := service.New()
 	defer s.Logout()
 	must := func(t *testing.T, err error) {
@@ -35,14 +35,24 @@ func TestPostgreSQLScenarios(t *testing.T) {
 
 	t.Run("01_authentication", func(t *testing.T) {
 		_, err := login("manager_user", "wrong-password")
-		reject(t, err)
+		if err == nil || err.Error() != "неверный пароль" {
+			t.Fatalf("unexpected wrong-password message: %v", err)
+		}
+		_, err = login("missing_career_user_for_test", pass)
+		if err == nil || err.Error() != "такой логин не найден" {
+			t.Fatalf("unexpected missing-login message: %v", err)
+		}
+		_, err = s.Login("127.0.0.1", "1", "career_event_db", "manager_user", pass, "disable")
+		if err == nil || !strings.Contains(err.Error(), "нет соединения с PostgreSQL") {
+			t.Fatalf("unexpected connection error: %v", err)
+		}
 		_, err = s.Meta("city")
 		reject(t, err)
 		_, err = login("manager_user", pass)
 		must(t, err)
 	})
 	t.Run("02_references_and_search", func(t *testing.T) {
-		label := fmt.Sprintf("ТЕСТ %d", time.Now().UnixNano())
+		label := fmt.Sprintf("ТЕСТ %x", time.Now().UnixNano())
 		must(t, s.Write("city", "create", map[string]any{"name": label}, nil))
 		rows, err := s.Read("city", strings.ToLower(label), "name", true, 10, 0)
 		must(t, err)
@@ -99,6 +109,26 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		}
 		_, err = s.ReadTable("participant", service.TableQuery{Filters: []service.TableFilter{{Column: "unknown", Operator: "eq", Value: "1"}}}, 100, 0)
 		reject(t, err)
+	})
+	t.Run("physical_model_types", func(t *testing.T) {
+		preferences, err := s.Meta("participant_preference")
+		must(t, err)
+		for _, c := range preferences.Columns {
+			if c.Primary && (c.Name != "id" || c.Type != "integer" || !c.Identity) {
+				t.Fatalf("preference primary key must be a generated integer: %#v", c)
+			}
+		}
+		participants, err := s.Meta("participant")
+		must(t, err)
+		if grades := participants.Options["school_grade"]; len(grades) != 11 || grades[10].Value != "11" {
+			t.Fatalf("unexpected grade options: %#v", grades)
+		}
+		classrooms, err := s.Read("master_class_classroom", "501", "classroom_id", false, 10, 0)
+		must(t, err)
+		if classrooms.Total != 1 {
+			t.Fatalf("numeric classroom label must be searchable: %#v", classrooms)
+		}
+		reject(t, s.Write("city", "create", map[string]any{"name": strings.Repeat("Я", 26)}, nil))
 	})
 	t.Run("03_documents_and_SQL", func(t *testing.T) {
 		for _, name := range []string{"participants", "workshops", "preferences", "dictation", "staff", "assignments"} {
@@ -168,25 +198,25 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		_, err = s.Assign()
 		reject(t, err)
 	})
-	t.Run("06_registration_and_password", func(t *testing.T) {
-		user := fmt.Sprintf("test_%x", time.Now().UnixNano())
-		reject(t, s.Register("127.0.0.1", port, "career_event_db", "disable", signup, "bad user", pass))
-		must(t, s.Register("127.0.0.1", port, "career_event_db", "disable", signup, user, pass))
-		reject(t, s.Register("127.0.0.1", port, "career_event_db", "disable", signup, user, pass))
-		info, err := login(user, pass)
+	t.Run("06_change_password", func(t *testing.T) {
+		const user = "coordinator_user"
+		const replacement = "TemporaryReplacement2026"
+		_, err := login(user, pass)
 		must(t, err)
-		if info.Role != "registered" {
-			t.Fatalf("registration role: %s", info.Role)
-		}
-		_, err = s.Read("master_class", "", "", false, 10, 0)
-		must(t, err)
-		_, err = s.Read("participant", "", "", false, 10, 0)
-		reject(t, err)
-		reject(t, s.ChangePassword("incorrect", "Replacement012345"))
-		must(t, s.ChangePassword(pass, "Replacement012345"))
+		reject(t, s.ChangePassword("incorrect", replacement))
+		must(t, s.ChangePassword(pass, replacement))
+		t.Cleanup(func() {
+			_, err := login(user, replacement)
+			if err == nil {
+				err = s.ChangePassword(replacement, pass)
+			}
+			if err != nil {
+				t.Errorf("restore test password: %v", err)
+			}
+		})
 		_, err = login(user, pass)
 		reject(t, err)
-		_, err = login(user, "Replacement012345")
+		_, err = login(user, replacement)
 		must(t, err)
 	})
 	t.Run("07_scan_storage", func(t *testing.T) {

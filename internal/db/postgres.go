@@ -10,7 +10,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
+
+var ErrCredentials = errors.New("неверный логин или пароль")
 
 type Conn struct{ conn *pgx.Conn }
 
@@ -20,8 +23,11 @@ type Result struct {
 }
 
 func Open(host, port, name, user, pass, sslmode string) (*Conn, error) {
-	if strings.TrimSpace(user) == "" || pass == "" || strings.ContainsRune(pass, 0) {
-		return nil, errors.New("введите корректные логин и пароль")
+	if strings.TrimSpace(user) == "" {
+		return nil, errors.New("введите логин")
+	}
+	if pass == "" || strings.ContainsRune(pass, 0) {
+		return nil, errors.New("введите корректный пароль")
 	}
 	if host == "" {
 		host = "127.0.0.1"
@@ -47,7 +53,20 @@ func Open(host, port, name, user, pass, sslmode string) (*Conn, error) {
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("вход в PostgreSQL для %s не выполнен: проверьте пароль и доступность сервера", user)
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) {
+			switch pg.Code {
+			case "28P01":
+				return nil, ErrCredentials
+			case "3D000":
+				return nil, errors.New("база CareerEvent не найдена")
+			case "42501", "28000":
+				return nil, errors.New("PostgreSQL запрещает подключение для этой учётной записи")
+			default:
+				return nil, fmt.Errorf("PostgreSQL отклонил подключение (SQLSTATE %s)", pg.Code)
+			}
+		}
+		return nil, errors.New("нет соединения с PostgreSQL: проверьте запуск сервера и параметры подключения")
 	}
 	return &Conn{conn}, nil
 }
