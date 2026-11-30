@@ -3,11 +3,15 @@ package service
 import (
 	"careerapp/internal/db"
 	"careerapp/internal/plugin"
+
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgconn"
 	"log"
+	"math"
+	"net/mail"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,7 +23,7 @@ import (
 	"time"
 )
 
-// Every operation is synchronized: libpq transaction state belongs to one connection.
+// Every operation is synchronized: PostgreSQL transaction state belongs to one connection.
 type Service struct {
 	mu                    sync.Mutex
 	conn                  *db.Conn
@@ -86,8 +90,10 @@ type Dashboard struct {
 }
 
 var entities = map[string]string{"city": "Города", "educational_institution": "Учебные заведения", "classroom": "Аудитории", "position": "Должности", "structural_unit": "Структурные подразделения", "workplace": "Места работы", "academic_degree": "Учёные степени", "study_group": "Учебные группы", "specialty": "Специальности", "faculty": "Факультеты", "participant": "Участники", "master_class": "Мастер-классы", "teacher": "Преподаватели", "volunteer": "Волонтёры", "participant_preference": "Предпочтения участников", "master_class_classroom": "Аудитории мастер-классов", "master_class_teacher": "Преподаватели мастер-классов", "teacher_academic_degree": "Учёные степени преподавателей", "master_class_volunteer": "Волонтёры мастер-классов"}
-var reportMenu = map[string]int{"participants": 29, "workshops": 30, "preferences": 31, "dictation": 32, "staff": 33}
+var reportMenu = map[string]int{"participants": 29, "workshops": 30, "preferences": 31, "dictation": 32, "staff": 33, "assignments": 34}
 var dates = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+var phoneFormat = regexp.MustCompile(`^[+0-9() -]+$`)
+var readQuery = regexp.MustCompile(`(?i)^(SELECT|WITH)\b`)
 var ids = regexp.MustCompile(`^[a-z][a-z_]*$`)
 
 func New() *Service {
@@ -151,7 +157,7 @@ func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo
 	s.role = ""
 	conn, err := db.Open(host, port, name, user, password, ssl)
 	if err != nil {
-		s.audit("failed login " + user)
+		s.audit(fmt.Sprintf("failed login %q", user))
 		return LoginInfo{}, err
 	}
 	s.conn = conn
@@ -160,8 +166,8 @@ func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo
 	s.port = port
 	s.name = name
 	s.ssl = ssl
-	r, err := conn.Query(`SELECT role_code FROM app_meta.app_user WHERE username=current_user AND active=true`)
-	if err != nil || len(r.Rows) != 1 {
+	r, err := conn.Query(`SELECT app_meta.session_role() AS role_code`)
+	if err != nil || len(r.Rows) != 1 || as(r.Rows[0]["role_code"]) == "" {
 		conn.Close()
 		s.conn = nil
 		return LoginInfo{}, errors.New("для пользователя не настроены права приложения: выполните sql/bootstrap_app.sql")
@@ -169,6 +175,9 @@ func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo
 	s.role = as(r.Rows[0]["role_code"])
 	menu, e := s.menuLocked()
 	if e != nil {
+		conn.Close()
+		s.conn = nil
+		s.username, s.role = "", ""
 		return LoginInfo{}, e
 	}
 	s.audit("login user=" + user + " role=" + s.role)
@@ -238,6 +247,9 @@ func (s *Service) entityMenu(table string) (int, error) {
 	return intval(r.Rows[0]["id"]), nil
 }
 func (s *Service) checkTable(table, op string) error {
+	if err := s.ensure(); err != nil {
+		return err
+	}
 	id, e := s.entityMenu(table)
 	if e != nil {
 		return e
@@ -295,18 +307,7 @@ func (s *Service) metaLocked(table string) (TableMeta, error) {
 		if e != nil || len(chk.Rows) == 0 || !boolval(chk.Rows[0]["allowed"]) {
 			continue
 		}
-		label := "name"
-		switch c.Foreign {
-		case "classroom":
-			label = "room_number"
-		case "workplace":
-			label = "organization_name"
-		case "teacher", "volunteer", "participant":
-			label = "last_name || ' ' || first_name"
-		case "master_class":
-			label = "name"
-		}
-		sel := `SELECT id::text AS value, (` + label + `)::text AS label FROM public.` + db.Quote(c.Foreign) + ` ORDER BY label LIMIT 500`
+		sel := `SELECT id::text AS value, (` + labelSQL(c.Foreign, "r") + `)::text AS label FROM public.` + db.Quote(c.Foreign) + ` r ORDER BY label,id`
 		r, e := s.conn.Query(sel)
 		if e != nil {
 			continue
@@ -336,56 +337,19 @@ func (s *Service) Meta(table string) (TableMeta, error) {
 	defer s.mu.Unlock()
 	return s.metaLocked(table)
 }
-func (s *Service) Read(table, search, sortCol string, desc bool, limit, offset int) (QueryResponse, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.checkTable(table, "read"); e != nil {
-		return QueryResponse{}, e
+func labelSQL(table, alias string) string {
+	switch table {
+	case "classroom":
+		return alias + ".room_number"
+	case "workplace":
+		return "concat_ws(' · ', " + alias + ".organization_name," + alias + ".organization_type)"
+	case "teacher", "volunteer", "participant":
+		return "concat_ws(' ', " + alias + ".last_name," + alias + ".first_name," + alias + ".middle_name)"
+	default:
+		return alias + ".name"
 	}
-	cols, e := s.columns(table)
-	if e != nil {
-		return QueryResponse{}, e
-	}
-	sortName := ""
-	for _, c := range cols {
-		if c.Name == sortCol {
-			sortName = c.Name
-		}
-	}
-	if sortName == "" {
-		sortName = cols[0].Name
-	}
-	if limit < 1 || limit > 200 {
-		limit = 100
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	where := ""
-	args := []any{}
-	if search != "" {
-		parts := []string{}
-		for _, c := range cols {
-			parts = append(parts, db.Quote(c.Name)+`::text ILIKE $1`)
-		}
-		where = " WHERE (" + strings.Join(parts, " OR ") + ")"
-		args = append(args, "%"+search+"%")
-	}
-	order := "ASC"
-	if desc {
-		order = "DESC"
-	}
-	query := `SELECT * FROM public.` + db.Quote(table) + where + ` ORDER BY ` + db.Quote(sortName) + ` ` + order + ` LIMIT ` + strconv.Itoa(limit) + ` OFFSET ` + strconv.Itoa(offset)
-	r, e := s.conn.Query(query, args...)
-	if e != nil {
-		return QueryResponse{}, e
-	}
-	countR, e := s.conn.Query(`SELECT COUNT(*) AS n FROM public.`+db.Quote(table)+where, args...)
-	if e != nil {
-		return QueryResponse{}, e
-	}
-	return QueryResponse{r.Columns, r.Rows, intval(countR.Rows[0]["n"])}, nil
 }
+
 func keys(cols []Column) map[string]Column {
 	m := map[string]Column{}
 	for _, c := range cols {
@@ -393,7 +357,49 @@ func keys(cols []Column) map[string]Column {
 	}
 	return m
 }
-func (s *Service) Write(table, action string, values, key map[string]any) error {
+func checkValue(column Column, v any) error {
+	text := strings.TrimSpace(as(v))
+	if text == "" {
+		if column.Nullable {
+			return nil
+		}
+		return fmt.Errorf("поле %s не может быть пустым", column.Name)
+	}
+	switch column.Name {
+	case "phone":
+		count := 0
+		for _, c := range text {
+			if c >= '0' && c <= '9' {
+				count++
+			}
+		}
+		if count < 10 || count > 15 || !phoneFormat.MatchString(text) || strings.Contains(text[1:], "+") {
+			return errors.New("телефон должен содержать от 10 до 15 цифр")
+		}
+	case "email":
+		address, err := mail.ParseAddress(text)
+		if err != nil || address.Address != text {
+			return errors.New("введите электронную почту в формате name@example.org")
+		}
+	case "event_date":
+		if _, err := time.Parse("2006-01-02", text); err != nil {
+			return errors.New("укажите дату в формате ГГГГ-ММ-ДД")
+		}
+	case "dictation_score":
+		score, err := strconv.ParseFloat(text, 64)
+		if err != nil || math.IsNaN(score) || math.IsInf(score, 0) || score < 0 {
+			return errors.New("балл диктанта должен быть неотрицательным числом")
+		}
+	}
+	return nil
+}
+
+func (s *Service) Write(table, action string, values, key map[string]any) (err error) {
+	defer func() {
+		if err != nil {
+			s.audit(fmt.Sprintf("write rejected table=%q operation=%q", table, action))
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if action != "create" && action != "update" && action != "delete" {
@@ -424,7 +430,11 @@ func (s *Service) Write(table, action string, values, key map[string]any) error 
 		return errors.New("не указан первичный ключ")
 	}
 	if action == "delete" {
-		e = s.conn.Exec(`DELETE FROM public.`+db.Quote(table)+` WHERE `+strings.Join(cond, " AND "), args...)
+		var deleted db.Result
+		deleted, e = s.conn.Query(`DELETE FROM public.`+db.Quote(table)+` WHERE `+strings.Join(cond, " AND ")+` RETURNING 1`, args...)
+		if e == nil && len(deleted.Rows) == 0 {
+			return errors.New("запись уже удалена")
+		}
 		if e == nil {
 			s.audit("delete " + table + " by " + s.username)
 		}
@@ -447,6 +457,11 @@ func (s *Service) Write(table, action string, values, key map[string]any) error 
 			return fmt.Errorf("обязательное поле %s не заполнено", c.Name)
 		}
 	}
+	for field, value := range values {
+		if e := checkValue(allowed[field], value); e != nil {
+			return e
+		}
+	}
 	modName := "tables"
 	if table == "city" || table == "educational_institution" || table == "classroom" || table == "position" || table == "structural_unit" || table == "workplace" || table == "academic_degree" || table == "study_group" || table == "specialty" || table == "faculty" {
 		modName = "references"
@@ -466,11 +481,8 @@ func (s *Service) Write(table, action string, values, key map[string]any) error 
 	for _, name := range fields {
 		c := allowed[name]
 		v := values[name]
-		if as(v) == "" && c.Nullable {
+		if strings.TrimSpace(as(v)) == "" && c.Nullable {
 			v = nil
-		}
-		if as(v) == "" && !c.Nullable {
-			return fmt.Errorf("поле %s не может быть пустым", name)
 		}
 		args = append(args, v)
 	}
@@ -491,43 +503,61 @@ func (s *Service) Write(table, action string, values, key map[string]any) error 
 		}
 		query = `UPDATE public.` + db.Quote(table) + ` SET ` + strings.Join(set, ",") + ` WHERE ` + strings.Join(cond, " AND ")
 	}
-	e = s.conn.Exec(query, args...)
+	written, e := s.conn.Query(query+` RETURNING 1`, args...)
+	if e == nil && len(written.Rows) == 0 {
+		return errors.New("запись уже удалена")
+	}
 	if e == nil {
 		s.audit(action + " " + table + " by " + s.username)
 	}
 	return e
 }
-func (s *Service) RunReport(name string) (QueryResponse, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (s *Service) reportSQL(name string) (string, error) {
+	if e := s.ensure(); e != nil {
+		return "", e
+	}
 	id, ok := reportMenu[name]
 	if !ok {
-		return QueryResponse{}, errors.New("неизвестный документ")
-	}
-	if e := s.ensure(); e != nil {
-		return QueryResponse{}, e
+		return "", errors.New("неизвестный документ")
 	}
 	yes, e := s.permitted(id, "read")
 	if e != nil {
-		return QueryResponse{}, e
+		return "", e
 	}
 	if !yes {
-		return QueryResponse{}, errors.New("документ запрещён для роли")
+		return "", errors.New("документ запрещён для роли")
 	}
 	m, e := s.module("documents")
 	if e != nil {
-		return QueryResponse{}, e
+		return "", e
 	}
 	cfg, e := m.Invoke(map[string]any{"action": "report", "name": name})
 	if e != nil {
+		return "", e
+	}
+	return as(cfg["sql"]), nil
+}
+
+func (s *Service) ReportSQL(name string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reportSQL(name)
+}
+
+func (s *Service) RunReport(name string) (QueryResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sql, e := s.reportSQL(name)
+	if e != nil {
 		return QueryResponse{}, e
 	}
-	r, e := s.conn.ReadOnly(as(cfg["sql"]))
+	r, e := s.conn.ReadOnly(sql)
 	if e != nil {
 		return QueryResponse{}, e
 	}
 	return QueryResponse{r.Columns, r.Rows, len(r.Rows)}, nil
 }
+
 func (s *Service) RunSQL(query string) (QueryResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -542,13 +572,8 @@ func (s *Service) RunSQL(query string) (QueryResponse, error) {
 		return QueryResponse{}, errors.New("конструктор запросов недоступен")
 	}
 	q := strings.TrimSpace(query)
-	q = strings.TrimSuffix(q, ";")
-	if strings.Contains(q, ";") || len(q) > 20000 {
-		return QueryResponse{}, errors.New("разрешён только один SQL-запрос")
-	}
-	upper := strings.ToUpper(strings.TrimSpace(q))
-	if !strings.HasPrefix(upper, "SELECT ") && !strings.HasPrefix(upper, "WITH ") {
-		return QueryResponse{}, errors.New("разрешены только SELECT или WITH; транзакция только для чтения")
+	if len(q) > 20000 || !readQuery.MatchString(q) || strings.ContainsRune(q, 0) {
+		return QueryResponse{}, errors.New("введите один запрос SELECT или WITH длиной до 20 000 байт")
 	}
 	r, e := s.conn.ReadOnly(q)
 	if e != nil {
@@ -623,6 +648,50 @@ func (s *Service) Analytics(start, end string) (Dashboard, error) {
 	}
 	return Dashboard{Charts: charts, Updated: time.Now().Format(time.RFC3339)}, nil
 }
+func (s *Service) Register(host, port, name, ssl, signupPassword, user, password string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !registrationLogin.MatchString(user) || strings.HasPrefix(user, "pg_") {
+		return errors.New("логин: 3–31 символ, первый символ — латинская буква; далее a–z, 0–9 или _")
+	}
+	if e := s.passwordPolicy(password); e != nil {
+		return e
+	}
+	if signupPassword == "" {
+		return errors.New("регистрация отключена: задайте CAREER_SIGNUP_PASSWORD при настройке базы и приложения")
+	}
+	c, e := db.Open(host, port, name, "career_signup", signupPassword, ssl)
+	if e != nil {
+		return e
+	}
+	defer c.Close()
+	e = c.Exec(`SELECT app_meta.register_account($1,$2)`, user, password)
+	if e == nil {
+		s.audit("register user=" + user)
+		return nil
+	}
+	var pg *pgconn.PgError
+	if errors.As(e, &pg) && pg.Code == "23505" {
+		return errors.New("логин уже занят")
+	}
+	s.audit("registration rejected user=" + user)
+	return errors.New("регистрация не выполнена: проверьте формат пароля и настройку базы")
+}
+
+var registrationLogin = regexp.MustCompile(`^[a-z][a-z0-9_]{2,30}$`)
+
+func (s *Service) passwordPolicy(pass string) error {
+	if len([]rune(pass)) > 128 || strings.ContainsRune(pass, 0) {
+		return errors.New("пароль должен содержать до 128 символов без управляющего символа NUL")
+	}
+	mod, e := s.module("utilities")
+	if e != nil {
+		return e
+	}
+	_, e = mod.Invoke(map[string]any{"action": "check-password", "newPassword": pass})
+	return e
+}
+
 func (s *Service) ChangePassword(old, newPass string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -632,48 +701,50 @@ func (s *Service) ChangePassword(old, newPass string) error {
 	if old == "" || len([]rune(newPass)) < 10 {
 		return errors.New("введите старый пароль; новый должен быть не короче 10 символов")
 	}
-	mod, e := s.module("utilities")
-	if e != nil {
-		return e
-	}
-	if _, e = mod.Invoke(map[string]any{"action": "check-password", "newPassword": newPass}); e != nil {
+	if e := s.passwordPolicy(newPass); e != nil {
 		return e
 	}
 	c, e := db.Open(s.host, s.port, s.name, s.username, old, s.ssl)
 	if e != nil {
 		return errors.New("старый пароль не подтверждён")
 	}
-	c.Close()
+	defer c.Close()
+	if e = c.Exec("SET password_encryption = 'scram-sha-256'"); e != nil {
+		return e
+	}
 	// format(%I, %L) on PostgreSQL quotes both the role identifier and password.
-	row, e := s.conn.Query(`SELECT format('ALTER ROLE %I PASSWORD %L',current_user,$1) AS statement`, newPass)
+	row, e := c.Query(`SELECT format('ALTER ROLE %I PASSWORD %L',current_user,$1::text) AS statement`, newPass)
 	if e != nil {
 		return e
 	}
-	e = s.conn.Exec(as(row.Rows[0]["statement"]))
+	e = c.Exec(as(row.Rows[0]["statement"]))
+	if e != nil {
+		return errors.New("не удалось изменить пароль PostgreSQL")
+	}
 	if e == nil {
 		s.audit("password change user=" + s.username)
 	}
 	return e
 }
 func (s *Service) ExportCSV(columns []string, rows []map[string]any) ([]byte, error) {
-	if len(columns) > 100 || len(rows) > 50000 {
+	if len(columns) > 100 || len(rows) > maxExportRows {
 		return nil, errors.New("слишком большой экспорт")
 	}
 	var sb strings.Builder
 	sb.WriteString("\ufeff")
 	w := csv.NewWriter(&sb)
 	w.Comma = ';'
-	if e := w.Write(columns); e != nil {
+	head := make([]string, len(columns))
+	for i, key := range columns {
+		head[i] = csvCell(key)
+	}
+	if e := w.Write(head); e != nil {
 		return nil, e
 	}
 	for _, r := range rows {
 		record := []string{}
 		for _, key := range columns {
-			v := as(r[key])
-			if len(v) > 0 && strings.ContainsAny(v[:1], "=+-@") {
-				v = "'" + v
-			}
-			record = append(record, v)
+			record = append(record, csvCell(as(r[key])))
 		}
 		if e := w.Write(record); e != nil {
 			return nil, e
@@ -682,5 +753,14 @@ func (s *Service) ExportCSV(columns []string, rows []map[string]any) ([]byte, er
 	w.Flush()
 	return []byte(sb.String()), w.Error()
 }
+func csvCell(v string) string {
+	trimmed := strings.TrimLeft(v, " \r\n\t")
+	if (trimmed != "" && strings.ContainsAny(trimmed[:1], "=+-@")) ||
+		strings.HasPrefix(v, "\t") || strings.HasPrefix(v, "\r") || strings.HasPrefix(v, "\n") {
+		return "'" + v
+	}
+	return v
+}
+
 func Marshal(v any) string        { b, _ := json.MarshalIndent(v, "", "  "); return string(b) }
 func Entities() map[string]string { return entities }

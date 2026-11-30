@@ -1,0 +1,7 @@
+.env
+/build/
+/desktop/career-event*
+/desktop/desktop
+/desktop/frontend/node_modules/
+/desktop/frontend/dist/
+__pycache__/

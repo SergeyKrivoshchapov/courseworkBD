@@ -1,0 +1,26 @@
+digraph G {
+graph [rankdir=LR bgcolor=white pad=.12 ranksep=.65]
+node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
+edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
+
+edge [arrowhead=none]
+city [label="Город"]
+school [label="Учебное заведение"]
+p [label="Участник"]
+consent [label="Скан согласия"]
+m [label="Мастер-класс"]
+r [label="Аудитория"]
+t [label="Преподаватель"]
+v [label="Волонтёр"]
+city -> p [label="1 : N"]
+school -> p [label="1 : N"]
+p -> consent [label="1 : 0..1"]
+p -> m [label="M : N\nпредпочтения"]
+p -> m [label="N : 0..1\nназначение"]
+m -> r [label="M : N"]
+m -> t [label="M : N"]
+m -> v [label="M : N"]
+{rank=same; city; school}
+{rank=same; r; t; v; consent}
+
+}

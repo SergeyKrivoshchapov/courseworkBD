@@ -13,6 +13,7 @@ type report struct {
 }
 
 var reports = map[string]report{
+	"assignments":  {"Назначения на мастер-классы", `SELECT concat_ws(' ',p.last_name,p.first_name,p.middle_name) AS participant,m.name AS workshop,m.event_date,a.priority,a.assigned_at FROM participant_assignment a JOIN participant p ON p.id=a.participant_id JOIN master_class m ON m.id=a.master_class_id ORDER BY m.event_date,m.name,p.last_name,p.first_name`},
 	"participants": {"Реестр участников", `SELECT p.id,p.last_name || ' ' || p.first_name AS participant,c.name AS city,e.name AS school,p.school_grade,p.participation_format FROM participant p JOIN city c ON c.id=p.city_id JOIN educational_institution e ON e.id=p.educational_institution_id ORDER BY p.id`},
 	"workshops":    {"Расписание мастер-классов", `SELECT m.id,m.name,m.event_date,m.event_format,m.max_participants,COALESCE(string_agg(DISTINCT c.room_number,', '),'—') AS classrooms FROM master_class m LEFT JOIN master_class_classroom mc ON mc.master_class_id=m.id LEFT JOIN classroom c ON c.id=mc.classroom_id GROUP BY m.id ORDER BY m.event_date,m.name`},
 	"preferences":  {"Предпочтения участников", `SELECT p.last_name||' '||p.first_name AS participant,m.name AS workshop,pr.priority FROM participant_preference pr JOIN participant p ON p.id=pr.participant_id JOIN master_class m ON m.id=pr.master_class_id ORDER BY p.last_name,pr.priority DESC`},

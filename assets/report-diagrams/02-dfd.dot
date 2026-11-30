@@ -1,0 +1,26 @@
+digraph G {
+graph [rankdir=LR bgcolor=white pad=.12 ranksep=.65]
+node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
+edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
+
+u [label="Пользователь" fillcolor=white]
+a [label="1\nУправление учётной записью"]
+b [label="2\nВедение данных"]
+c [label="3\nДокументы и аналитика"]
+d [label="4\nРаспределение участников"]
+m [shape=cylinder label="D1\nРоли и учётные записи"]
+n [shape=cylinder label="D2\nТаблицы мероприятия"]
+p [shape=cylinder label="D3\nНазначения"]
+u -> a [dir=both label="логин, пароль / меню"]
+a -> m [dir=both label="роль, хеш"]
+u -> b [dir=both label="карточки / записи"]
+b -> n [dir=both label="записи и справочники"]
+u -> c [dir=both label="SQL, период / результат"]
+n -> c [label="данные"]
+p -> c [label="назначения"]
+u -> d [dir=both label="команда / итог"]
+n -> d [label="приоритеты и места"]
+d -> p [label="новый набор"]
+{rank=same; a;b;c;d}
+
+}

@@ -1,0 +1,21 @@
+digraph G {
+graph [rankdir=LR bgcolor=white pad=.12 ranksep=.65]
+node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
+edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
+
+p [label="participant\nPK id\nFK city_id, educational_institution_id"]
+m [label="master_class\nPK id"]
+c [label="city\nPK id"]
+e [label="educational_institution\nPK id"]
+pc [label="participant_consent\nPK/FK participant_id"]
+pp [label="participant_preference\nPK/FK participant_id, master_class_id"]
+pa [label="participant_assignment\nPK/FK participant_id\nFK master_class_id"]
+p -> c
+p -> e
+pc -> p
+pp -> p
+pp -> m
+pa -> p
+pa -> m
+
+}

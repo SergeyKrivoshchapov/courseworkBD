@@ -1,21 +1,28 @@
 services:
   postgres:
     image: postgres:17
-    container_name: carreer-postgres
     restart: "no"
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: carreer_event_db
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: career_event_db
+      CAREER_DEMO_PASSWORD: ${CAREER_DEMO_PASSWORD:-}
+      CAREER_SIGNUP_PASSWORD: ${CAREER_SIGNUP_PASSWORD:-}
     ports:
-      - "127.0.0.1:5433:5432"
+      - "127.0.0.1:${CAREER_DB_PORT:-5433}:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - postgres-v2:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./sql/functions.sql:/docker-entrypoint-initdb.d/02-functions.sql:ro
+      - ./sql/data.sql:/docker-entrypoint-initdb.d/03-data.sql:ro
+      - ./sql/roles.sql:/docker-entrypoint-initdb.d/04-roles.sql:ro
+      - ./sql/bootstrap_app.sql:/docker-entrypoint-initdb.d/05-application.sql:ro
+      - ./sql/demo_accounts.sql:/docker-entrypoint-initdb.d/06-accounts.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d career_event_db"]
-      interval: 5s
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d career_event_db"]
+      interval: 2s
       timeout: 3s
-      retries: 10
+      retries: 30
 
 volumes:
-  postgres-data:
+  postgres-v2:

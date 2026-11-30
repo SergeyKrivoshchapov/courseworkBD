@@ -20,7 +20,7 @@ var metrics = map[string]metric{
 	"schedule":   {"Мастер-классы по датам", "line", `SELECT to_char(event_date,'YYYY-MM-DD') AS label,COUNT(*) AS value FROM master_class WHERE ($1::date IS NULL OR event_date >= $1::date) AND ($2::date IS NULL OR event_date <= $2::date) GROUP BY event_date ORDER BY event_date`, true},
 	"popular":    {"Популярность мастер-классов", "bar", `SELECT m.name AS label,COUNT(pp.participant_id) AS value FROM master_class m LEFT JOIN participant_preference pp ON pp.master_class_id=m.id WHERE ($1::date IS NULL OR m.event_date >= $1::date) AND ($2::date IS NULL OR m.event_date <= $2::date) GROUP BY m.id,m.name ORDER BY COUNT(pp.participant_id) DESC LIMIT 10`, true},
 	"scores":     {"Баллы цифрового диктанта", "bar", `SELECT CASE WHEN dictation_score < 40 THEN '0–39' WHEN dictation_score < 60 THEN '40–59' WHEN dictation_score < 80 THEN '60–79' ELSE '80+' END AS label, COUNT(*) AS value FROM participant WHERE dictation_score IS NOT NULL GROUP BY 1 ORDER BY 1`, false},
-	"priorities": {"Приоритеты мастер-классов", "doughnut", `SELECT priority::text AS label,COUNT(*) AS value FROM participant_preference GROUP BY priority ORDER BY priority`, false},
+	"priorities": {"Приоритеты мастер-классов", "doughnut", `SELECT p.priority::text AS label,COUNT(*) AS value FROM participant_preference p JOIN master_class m ON m.id=p.master_class_id WHERE ($1::date IS NULL OR m.event_date >= $1::date) AND ($2::date IS NULL OR m.event_date <= $2::date) GROUP BY p.priority ORDER BY p.priority`, true},
 }
 
 //export ModuleInvoke

@@ -14,7 +14,11 @@ func mod(t *testing.T, name string) *plugin.Module {
 	if runtime.GOOS == "windows" {
 		ext = ".dll"
 	}
-	p, err := plugin.Load(filepath.Join("..", "build", "plugins", name+ext))
+	path, err := filepath.Abs(filepath.Join("..", "build", "plugins", name+ext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := plugin.Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}

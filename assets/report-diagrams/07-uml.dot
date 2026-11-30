@@ -1,0 +1,17 @@
+digraph G {
+graph [rankdir=TB bgcolor=white pad=.12 ranksep=.65]
+node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
+edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
+
+node [shape=record style=filled]
+d [label="{DesktopApp|config : connectionConfig\lservice : *Service\l|Login(user, password)\lRegister(user, password)\lExportChart(name, dataURL, kind)\l}"]
+s [label="{Service|conn : *db.Conn\lusername, role : string\lmodules : map[string]*Module\l|Read(table, search, sort, ...)\lWrite(table, action, values, key)\lRunSQL(query)\lAssign()\l}"]
+c [label="{db.Conn|conn : *pgx.Conn\l|Query(sql, args...)\lReadOnly(sql, args...)\lExec(sql, args...)\l}"]
+m [label="{plugin.Module|Указатели на экспорт C ABI\l|Invoke(value)\l}"]
+r [label="{QueryResponse|Columns : []string\lRows : []map[string]any\lTotal : int\l}"]
+d -> s [arrowtail=diamond dir=both label="1"]
+s -> c [arrowtail=diamond dir=both label="0..1"]
+s -> m [arrowtail=diamond dir=both label="0..5"]
+s -> r [style=dashed label="возвращает"]
+
+}

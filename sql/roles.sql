@@ -12,7 +12,11 @@ BEGIN
             ('workshop_coordinator', 'coordinator_user'),
             ('participant_registrar', 'registrar_user'),
             ('event_volunteer', 'volunteer_user'),
-            ('event_teacher', 'teacher_user')
+            ('event_teacher', 'teacher_user'),
+            ('event_reader', 'reader_user'),
+            ('event_administrator', 'admin_user'),
+            ('event_registered', NULL),
+            ('career_signup', NULL)
         ) AS v(group_name, user_name)
     LOOP
         IF NOT EXISTS (
@@ -23,6 +27,10 @@ BEGIN
                 'CREATE ROLE %I NOLOGIN',
                 r.group_name
             );
+        END IF;
+
+        IF r.user_name IS NULL THEN
+            CONTINUE;
         END IF;
 
         IF NOT EXISTS (
@@ -75,6 +83,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     public.teacher,
     public.volunteer
 TO workshop_coordinator;
+REVOKE DELETE ON public.teacher FROM workshop_coordinator;
 
 GRANT SELECT ON
     public.position,
@@ -129,5 +138,19 @@ GRANT EXECUTE ON FUNCTION
     public.count_first_priority(BIGINT),
     public.count_preferences(BIGINT)
 TO event_manager;
+
+ALTER ROLE career_signup LOGIN NOINHERIT;
+GRANT CONNECT ON DATABASE career_event_db TO event_reader, event_administrator, event_registered, career_signup;
+GRANT USAGE ON SCHEMA public TO event_reader, event_administrator, event_registered;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO event_reader;
+REVOKE SELECT ON public.participant_consent FROM event_reader;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.participant_consent TO participant_registrar;
+GRANT event_manager TO event_administrator;
+GRANT SELECT ON public.master_class TO event_registered;
+
+-- Из ЛР5: координатор может получить только агрегат первого приоритета.
+ALTER FUNCTION public.count_first_priority(bigint) SECURITY DEFINER;
+ALTER FUNCTION public.count_first_priority(bigint) SET search_path = pg_catalog;
+GRANT EXECUTE ON FUNCTION public.count_first_priority(bigint) TO workshop_coordinator;
 
 COMMIT;

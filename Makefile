@@ -1,112 +1,72 @@
 .DEFAULT_GOAL := help
 
-APP_NAME     ?= career-event
-GO           ?= go
-NPM          ?= npm
-DOCKER       ?= docker
-COMPOSE      ?= $(DOCKER) compose
-PKG_CONFIG   ?= pkg-config
+GO ?= go
+NPM ?= npm
+COMPOSE ?= docker compose
+WIN_CC ?= x86_64-w64-mingw32-gcc
+BUILD_TAGS ?= production,webkit2_41
+PLUGIN_NAMES := tables references documents utilities analytics
+LINUX_PLUGINS := $(addprefix build/plugins/,$(addsuffix .so,$(PLUGIN_NAMES)))
+WIN_DIR := build/windows-x64
+WIN_PLUGINS := $(addprefix $(WIN_DIR)/plugins/,$(addsuffix .dll,$(PLUGIN_NAMES)))
 
-DESKTOP_DIR  := desktop
-FRONTEND_DIR := $(DESKTOP_DIR)/frontend
-APP_BINARY   := $(DESKTOP_DIR)/$(APP_NAME)
-
-WEBKIT_41 := $(shell $(PKG_CONFIG) --exists webkit2gtk-4.1 2>/dev/null && echo yes)
-
-ifeq ($(WEBKIT_41),yes)
-    BUILD_TAGS ?= production,webkit2_41
-else
-    BUILD_TAGS ?= production
-endif
-
-.PHONY: help check deps frontend backend build \
-        db db-stop db-restart db-down \
-        run start stop restart logs status clean test
+.PHONY: help check deps frontend plugins build windows db run start stop test clean
 
 help:
-	@echo "CareerEvent — available commands:"
-	@echo ""
-	@echo "  make check       Check dependencies"
-	@echo "  make deps        Install project dependencies"
-	@echo "  make frontend    Build frontend"
-	@echo "  make backend     Build backend"
-	@echo "  make build       Build application"
-	@echo "  make db          Start database"
-	@echo "  make db-stop     Stop database"
-	@echo "  make db-restart  Restart database"
-	@echo "  make db-down     Remove database container"
-	@echo "  make run         Run existing executable"
-	@echo "  make start       Build and launch application"
-	@echo "  make stop        Stop database"
-	@echo "  make restart     Restart database and launch app"
-	@echo "  make logs        Show database logs"
-	@echo "  make status      Show container status"
-	@echo "  make test        Run Go tests"
-	@echo "  make clean       Remove build artifacts"
+	@echo "make start     Build and run on Arch with Docker Compose"
+	@echo "make windows   Cross-build Windows x64 exe and DLLs"
+	@echo "make test      Build Linux plugins and run Go tests"
+	@echo "make db        Start the PostgreSQL demo"
+	@echo "make stop      Stop the PostgreSQL demo"
 
 check:
-	@command -v $(GO) >/dev/null
-	@command -v $(NPM) >/dev/null
-	@command -v $(PKG_CONFIG) >/dev/null
+	@$(GO) version
+	@$(NPM) --version
+	@pkg-config --exists gtk+-3.0 webkit2gtk-4.1
 	@$(COMPOSE) version
-	@$(PKG_CONFIG) --exists gtk+-3.0
-	@$(PKG_CONFIG) --exists libpq
-	@$(PKG_CONFIG) --exists webkit2gtk-4.1 || \
-	 $(PKG_CONFIG) --exists webkit2gtk-4.0
-	@echo "Dependencies OK"
-	@echo "Build tags: $(BUILD_TAGS)"
 
 deps:
+	$(NPM) --prefix desktop/frontend ci
 	$(GO) mod download
-	cd $(DESKTOP_DIR) && $(GO) mod download
-	cd $(FRONTEND_DIR) && $(NPM) ci
+	cd desktop && $(GO) mod download
 
 frontend:
-	cd $(FRONTEND_DIR) && $(NPM) run build
+	$(NPM) --prefix desktop/frontend run build
 
-backend: frontend
-	cd $(DESKTOP_DIR) && CGO_ENABLED=1 $(GO) build \
-		-tags "$(BUILD_TAGS)" \
-		-o "$(APP_NAME)" .
+build/plugins/%.so: plugins/%/main.go go.mod
+	@mkdir -p build/plugins
+	CGO_ENABLED=1 $(GO) build -trimpath -buildmode=c-shared -o $@ ./plugins/$*
 
-build: backend
+plugins: $(LINUX_PLUGINS)
+
+build: frontend plugins
+	cd desktop && CGO_ENABLED=1 $(GO) build -trimpath -tags "$(BUILD_TAGS)" -o career-event .
+
+$(WIN_DIR)/plugins/%.dll: plugins/%/main.go go.mod
+	@mkdir -p $(WIN_DIR)/plugins
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=1 CC="$(WIN_CC)" $(GO) build -trimpath -buildmode=c-shared -ldflags "-s -w" -o $@ ./plugins/$*
+
+windows: frontend $(WIN_PLUGINS)
+	cd desktop && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags production -ldflags "-s -w -H windowsgui" -o ../$(WIN_DIR)/CareerEvent.exe .
+	@cp -R sql scripts/windows/. $(WIN_DIR)/
+	@cp docker-compose.yml .env.example $(WIN_DIR)/
+	@rm -f $(WIN_DIR)/plugins/*.h
 
 db:
 	$(COMPOSE) up -d --wait
 
-db-stop:
+run:
+	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; ./desktop/career-event
+
+start: check deps build db
+	$(MAKE) run
+
+stop:
 	$(COMPOSE) stop
 
-db-restart: db-stop
-	$(COMPOSE) up -d --wait
-
-db-down:
-	$(COMPOSE) down
-
-run: db
-	@test -x "$(APP_BINARY)" || \
-		{ echo "Run make build first"; exit 1; }
-	cd $(DESKTOP_DIR) && ./$(APP_NAME)
-
-start: check deps build
-	$(MAKE) run
-
-stop: db-stop
-
-restart: db-restart
-	$(MAKE) run
-
-logs:
-	$(COMPOSE) logs -f
-
-status:
-	$(COMPOSE) ps
-
-test:
+test: plugins
 	$(GO) test ./...
-	cd $(DESKTOP_DIR) && $(GO) test \
-		-tags "$(BUILD_TAGS)" ./...
 
 clean:
-	rm -f "$(APP_BINARY)"
-	rm -rf "$(FRONTEND_DIR)/dist"
+	rm -rf build desktop/frontend/dist
+	rm -f desktop/career-event

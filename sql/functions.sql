@@ -1,5 +1,18 @@
 BEGIN;
 
+CREATE TABLE IF NOT EXISTS public.participant_assignment (
+    participant_id bigint PRIMARY KEY REFERENCES public.participant(id) ON DELETE CASCADE,
+    master_class_id bigint NOT NULL REFERENCES public.master_class(id) ON DELETE CASCADE,
+    priority smallint NOT NULL CHECK (priority BETWEEN 1 AND 5),
+    assigned_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.participant_consent (
+    participant_id bigint PRIMARY KEY REFERENCES public.participant(id) ON DELETE CASCADE,
+    filename varchar(255) NOT NULL,
+    content bytea NOT NULL CHECK (octet_length(content) BETWEEN 1 AND 8388608)
+);
+
 CREATE OR REPLACE FUNCTION public.count_first_priority(
     p_master_class_id BIGINT
 )

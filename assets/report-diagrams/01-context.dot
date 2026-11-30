@@ -1,0 +1,15 @@
+digraph G {
+graph [rankdir=LR bgcolor=white pad=.12 ranksep=.65]
+node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
+edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
+
+staff [label="Сотрудники мероприятия"]
+reg [label="Новый пользователь"]
+s [shape=ellipse label="0\nCareerEvent"]
+staff -> s [label="логин, карточки,\nпредпочтения, запросы"]
+s -> staff [label="меню, таблицы, назначения,\nCSV и графики"]
+reg -> s [label="логин и пароль"]
+s -> reg [label="статус регистрации,\nкаталог мастер-классов"]
+{rank=same; staff; reg}
+
+}

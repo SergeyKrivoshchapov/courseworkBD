@@ -1,0 +1,204 @@
+package tests
+
+import (
+	"careerapp/internal/service"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPostgreSQLScenarios(t *testing.T) {
+	port := os.Getenv("CAREER_TEST_PORT")
+	if port == "" {
+		t.Skip("set CAREER_TEST_PORT for a disposable initialized PostgreSQL")
+	}
+	pass, signup := os.Getenv("CAREER_TEST_PASSWORD"), os.Getenv("CAREER_TEST_SIGNUP")
+	s := service.New()
+	defer s.Logout()
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	reject := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("operation was unexpectedly permitted")
+		}
+	}
+	login := func(user, password string) (service.LoginInfo, error) {
+		return s.Login("127.0.0.1", port, "career_event_db", user, password, "disable")
+	}
+
+	t.Run("01_authentication", func(t *testing.T) {
+		_, err := login("manager_user", "wrong-password")
+		reject(t, err)
+		_, err = s.Meta("city")
+		reject(t, err)
+		_, err = login("manager_user", pass)
+		must(t, err)
+	})
+	t.Run("02_references_and_search", func(t *testing.T) {
+		label := fmt.Sprintf("ТЕСТ %d", time.Now().UnixNano())
+		must(t, s.Write("city", "create", map[string]any{"name": label}, nil))
+		rows, err := s.Read("city", strings.ToLower(label), "name", true, 10, 0)
+		must(t, err)
+		if len(rows.Rows) != 1 {
+			t.Fatalf("wrong city rows: %#v", rows)
+		}
+		key := map[string]any{"id": rows.Rows[0]["id"]}
+		must(t, s.Write("city", "update", map[string]any{"name": label + " 2"}, key))
+		must(t, s.Write("city", "delete", nil, key))
+		reject(t, s.Write("city", "delete", nil, key))
+		found, err := s.Read("participant", "Новосибирск", "city_id", false, 10, 0)
+		must(t, err)
+		if len(found.Rows) == 0 {
+			t.Fatal("foreign key label was not found")
+		}
+		injected, err := s.Read("participant", "' OR 1=1 --", "", false, 10, 0)
+		must(t, err)
+		if injected.Total != 0 {
+			t.Fatal("search must treat the input as text")
+		}
+		reject(t, s.Write("city", "create", map[string]any{"name": " "}, nil))
+		for _, payload := range []map[string]any{{"email": "not-an-email"}, {"phone": "bad number"}, {"dictation_score": "NaN"}} {
+			reject(t, s.Write("participant", "update", payload, map[string]any{"id": "1"}))
+		}
+		reject(t, s.Write("master_class", "update", map[string]any{"event_date": "2026-02-30"}, map[string]any{"id": "1"}))
+	})
+	t.Run("table_filter_sort_and_export", func(t *testing.T) {
+		filters := []service.TableFilter{
+			{Column: "event_date", Operator: "gte", Value: "2026-11-01"},
+			{Column: "event_date", Operator: "lte", Value: "2026-11-02"},
+			{Column: "target_age", Operator: "gte", Value: "15"},
+		}
+		query := service.TableQuery{
+			Filters: filters,
+			Sort:    []service.TableSort{{Column: "event_date", Descending: true}, {Column: "target_age", Descending: true}},
+		}
+		page, err := s.ReadTable("master_class", query, 1, 0)
+		must(t, err)
+		if page.Total != 4 || len(page.Rows) != 1 || page.Rows[0]["target_age"] != "16" || page.Rows[0]["event_date"] != "2026-11-02" {
+			t.Fatalf("unexpected first page: %#v", page)
+		}
+		csv, err := s.ExportTable("master_class", query, "csv")
+		must(t, err)
+		if strings.Count(string(csv), "\n") != 5 {
+			t.Fatalf("export lost matching rows: %q", csv)
+		}
+		full, err := s.ReadTable("participant", service.TableQuery{Filters: []service.TableFilter{
+			{Column: "city_id", Operator: "contains", Value: "Новосибирск"},
+			{Column: "dictation_score", Operator: "not_empty"},
+		}}, 100, 0)
+		must(t, err)
+		if full.Total != 1 {
+			t.Fatalf("foreign or nullness filter: %#v", full)
+		}
+		_, err = s.ReadTable("participant", service.TableQuery{Filters: []service.TableFilter{{Column: "unknown", Operator: "eq", Value: "1"}}}, 100, 0)
+		reject(t, err)
+	})
+	t.Run("03_documents_and_SQL", func(t *testing.T) {
+		for _, name := range []string{"participants", "workshops", "preferences", "dictation", "staff", "assignments"} {
+			_, err := s.RunReport(name)
+			must(t, err)
+		}
+		for _, q := range []string{"DELETE FROM public.city", "SELCT 1", "SELECT 1; SELECT 2",
+			"WITH written AS (DELETE FROM public.city RETURNING id) SELECT * FROM written"} {
+			_, err := s.RunSQL(q)
+			reject(t, err)
+		}
+		r, err := s.RunSQL("SELECT\n 1 AS n WHERE false;")
+		must(t, err)
+		if len(r.Rows) != 0 || len(r.Columns) != 1 || r.Columns[0] != "n" {
+			t.Fatalf("empty result: %#v", r)
+		}
+		r, err = s.RunSQL("SELECT 1 AS n, 'semi;colon' AS n;")
+		must(t, err)
+		if len(r.Rows) != 1 || r.Rows[0]["n_2"] != "semi;colon" {
+			t.Fatalf("query result: %#v", r)
+		}
+	})
+	t.Run("04_analytics_and_assignment", func(t *testing.T) {
+		results, err := s.Analytics("2026-11-01", "2026-11-03")
+		must(t, err)
+		if len(results.Charts) != 6 || len(results.Charts[2].Labels) != 3 {
+			t.Fatalf("filters or charts: %#v", results)
+		}
+		_, err = s.Analytics("2026-11-05", "2026-11-01")
+		reject(t, err)
+		summary, err := s.Assign()
+		must(t, err)
+		if summary.Assigned != 11 || summary.Unassigned != 0 || summary.RankSum != 13 {
+			t.Fatalf("unexpected initial assignments: %#v", summary)
+		}
+		rows, err := s.RunReport("assignments")
+		must(t, err)
+		if rows.Total != summary.Assigned {
+			t.Fatal("assignments were not stored")
+		}
+	})
+	t.Run("05_LR5_roles", func(t *testing.T) {
+		for _, who := range []string{"coordinator", "registrar", "volunteer", "teacher", "reader", "admin"} {
+			info, err := login(who+"_user", pass)
+			must(t, err)
+			for _, item := range info.Menu {
+				if item.Handler == "report" {
+					_, err = s.RunReport(item.Entity)
+					must(t, err)
+				}
+			}
+		}
+		_, err := login("coordinator_user", pass)
+		must(t, err)
+		teacher, err := s.Meta("teacher")
+		must(t, err)
+		if !teacher.CanUpdate || teacher.CanDelete {
+			t.Fatalf("coordinator teacher rights: %#v", teacher)
+		}
+		_, err = s.RunSQL("SELECT public.count_first_priority(1)")
+		must(t, err)
+		_, err = login("volunteer_user", pass)
+		must(t, err)
+		_, err = s.RunSQL("SELECT public.count_first_priority(1)")
+		reject(t, err)
+		reject(t, s.Write("participant", "update", map[string]any{"first_name": "Запрет"}, map[string]any{"id": "1"}))
+		_, err = s.Assign()
+		reject(t, err)
+	})
+	t.Run("06_registration_and_password", func(t *testing.T) {
+		user := fmt.Sprintf("test_%x", time.Now().UnixNano())
+		reject(t, s.Register("127.0.0.1", port, "career_event_db", "disable", signup, "bad user", pass))
+		must(t, s.Register("127.0.0.1", port, "career_event_db", "disable", signup, user, pass))
+		reject(t, s.Register("127.0.0.1", port, "career_event_db", "disable", signup, user, pass))
+		info, err := login(user, pass)
+		must(t, err)
+		if info.Role != "registered" {
+			t.Fatalf("registration role: %s", info.Role)
+		}
+		_, err = s.Read("master_class", "", "", false, 10, 0)
+		must(t, err)
+		_, err = s.Read("participant", "", "", false, 10, 0)
+		reject(t, err)
+		reject(t, s.ChangePassword("incorrect", "Replacement012345"))
+		must(t, s.ChangePassword(pass, "Replacement012345"))
+		_, err = login(user, pass)
+		reject(t, err)
+		_, err = login(user, "Replacement012345")
+		must(t, err)
+	})
+	t.Run("07_scan_storage", func(t *testing.T) {
+		_, err := login("registrar_user", pass)
+		must(t, err)
+		pdf := []byte("%PDF-1.4\n")
+		reject(t, s.AttachConsent("1", "test.txt", []byte("plain text")))
+		must(t, s.AttachConsent("1", "test.pdf", pdf))
+		name, scan, err := s.Consent("1")
+		must(t, err)
+		if name != "test.pdf" || string(scan) != string(pdf) {
+			t.Fatalf("scan: %q %q", name, scan)
+		}
+	})
+}

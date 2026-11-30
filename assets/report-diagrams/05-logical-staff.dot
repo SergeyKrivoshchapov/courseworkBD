@@ -1,0 +1,19 @@
+digraph G {
+graph [rankdir=LR bgcolor=white pad=.12 ranksep=.65]
+node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
+edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
+
+m [label="master_class\nPK id"]
+t [label="teacher\nPK id\nFK position_id, workplace_id,\nstructural_unit_id"]
+v [label="volunteer\nPK id\nFK study_group_id, specialty_id,\nfaculty_id"]
+r [label="classroom\nPK id"]
+degree [label="academic_degree\nPK id"]
+tr [label="position, workplace, structural_unit\nPK id в каждой таблице"]
+vr [label="study_group, specialty, faculty\nPK id в каждой таблице"]
+mt [label="master_class_teacher\nPK/FK master_class_id, teacher_id"]
+mv [label="master_class_volunteer\nPK/FK master_class_id, volunteer_id"]
+mc [label="master_class_classroom\nPK/FK master_class_id, classroom_id"]
+td [label="teacher_academic_degree\nPK/FK teacher_id, academic_degree_id"]
+mt->m; mt->t; mv->m; mv->v; mc->m; mc->r; td->t; td->degree; t->tr; v->vr;
+
+}
