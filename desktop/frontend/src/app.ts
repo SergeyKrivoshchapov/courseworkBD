@@ -70,7 +70,7 @@ let result: Result = { columns: [], rows: [], total: 0 };
 const tableQueries = new Map<string, TableQuery>();
 let query: TableQuery = { search: "", filters: [], sort: [] };
 let displayedQuery: TableQuery | null = null;
-let page = 0;
+const tableBatchSize = 100;
 let timer: number | undefined;
 let stopObservingCharts: (() => void) | undefined;
 let reportSQL = "SELECT 1 AS проверка";
@@ -142,7 +142,7 @@ function layout() {
       </div>
     </header>
     <main class="main">
-      ${screen.item?.parent === 2 ? `<div class="references-page"><nav aria-label="Справочники">${menu.filter((m) => m.parent === 2).map((item) => navButton(item.caption, `data-id="${item.id}"`, screen.item?.id === item.id)).join("")}</nav><section class="page" id="work"></section></div>` : '<div class="page fade" id="work"></div>'}
+      <div class="page fade" id="work"></div>
     </main>
   </div>`;
   const dropdowns = Array.from(
@@ -223,7 +223,6 @@ function navigate(to: { kind: string; item?: Menu }) {
     sort: [],
   };
   displayedQuery = null;
-  page = 0;
   meta = null;
   result = { columns: [], rows: [], total: 0 };
   layout();
@@ -280,18 +279,27 @@ function lookup(column: string, v: unknown) {
     String(v ?? "—")
   );
 }
-function renderDataTable(r: Result, editable = false) {
+function renderRows(columns: string[], rows: Row[], offset = 0, selectable = false) {
+  return rows.map((row, i) => `<tr${selectable ? ` data-row="${offset + i}" tabindex="0"` : ""}>${columns.map((column) => {
+    const value = esc(lookup(column, row[column]));
+    return `<td title="${value}">${value}</td>`;
+  }).join("")}</tr>`).join("");
+}
+
+function renderDataTable(r: Result, tableMeta?: Meta) {
   if (!r.columns.length)
     return '<div class="card card-pad">В результате нет доступных столбцов.</div>';
-  const actions = editable && (meta?.canDelete || meta?.canUpdate);
+  const selectable = Boolean(tableMeta?.canUpdate || tableMeta?.canDelete);
   const order = displayedQuery?.sort ?? [];
-  return `<div class="card"><div class="table-wrap"><table class="data"><thead><tr>
- ${r.columns.map((c) => `<th>${editable ? `<button class="action" data-sort="${esc(c)}">${esc(fieldNames[c] || c)} ${sortIndicator(c, order)}</button>` : esc(fieldNames[c] || c)}</th>`).join("")}
- ${actions ? "<th>Действие</th>" : ""}</tr></thead><tbody>
- ${r.rows.map((row, i) => `<tr>${r.columns.map((c) => `<td title="${esc(lookup(c, row[c]))}">${esc(lookup(c, row[c]))}</td>`).join("")}${actions ? `<td><button class="action" data-edit="${i}">${meta?.canUpdate ? "Изменить" : "Удалить"}</button></td>` : ""}</tr>`).join("")}
- ${r.rows.length ? "" : `<tr><td colspan="${r.columns.length + (actions ? 1 : 0)}">Записей не найдено</td></tr>`}
+  return `<div class="card"><div class="table-wrap" tabindex="0" role="region" aria-label="Таблица записей"><table class="data"><thead><tr>
+ ${r.columns.map((c) => `<th>${tableMeta ? `<button class="action" data-sort="${esc(c)}">${esc(fieldNames[c] || c)} ${sortIndicator(c, order)}</button>` : esc(fieldNames[c] || c)}</th>`).join("")}</tr></thead><tbody>
+ ${renderRows(r.columns, r.rows, 0, selectable) || `<tr><td colspan="${r.columns.length}">Записей не найдено</td></tr>`}
  </tbody></table></div>
- ${editable ? `<div class="pagination"><span>Записей: ${r.total}. Показано: ${r.rows.length}</span><div class="row"><button class="button" data-prev ${page === 0 ? "disabled" : ""}>Назад</button><span>Стр. ${page + 1}</span><button class="button" data-next ${(page + 1) * 100 >= r.total ? "disabled" : ""}>Вперёд</button></div></div>` : ""}</div>`;
+ ${tableMeta ? `<div class="table-footer"><p data-record-count>Записей: ${r.total}</p><div class="row table-actions">
+ ${tableMeta.canCreate ? '<button class="button primary" data-new>Добавить</button>' : ""}
+ ${tableMeta.canDelete ? '<button class="button danger" data-delete disabled>Удалить</button>' : ""}
+ ${tableMeta.canUpdate ? '<button class="button" data-edit disabled>Изменить</button>' : ""}
+ </div><p class="muted" data-scroll-status role="status"></p></div>` : ""}</div>`;
 }
 function sortIndicator(column: string, order: TableQuery["sort"]) {
   const index = order.findIndex((item) => item.column === column);
@@ -337,7 +345,7 @@ function mountTable(work: HTMLElement, item: Menu, tableMeta: Meta) {
           placeholder="Поиск по всем столбцам" value="${esc(query.search)}">
         <button class="button">Найти</button>
       </form>
-      <div class="row">${exportButtons(true)}${tableMeta.canCreate ? '<button class="button primary" id="new-btn">＋ Добавить запись</button>' : ""}</div>
+      <div class="row">${exportButtons(true)}</div>
     </div>
     <details class="card query-panel">
       <summary>Фильтры и сортировка <span class="muted" id="query-summary"></span></summary>
@@ -348,7 +356,6 @@ function mountTable(work: HTMLElement, item: Menu, tableMeta: Meta) {
   const update = (next: TableQuery) => {
     query = next;
     tableQueries.set(item.entity, next);
-    page = 0;
     void refreshTable();
   };
   const panel = work.querySelector<HTMLDetailsElement>(".query-panel")!;
@@ -366,9 +373,6 @@ function mountTable(work: HTMLElement, item: Menu, tableMeta: Meta) {
     event.preventDefault();
     update({ ...query, search: input("#search")!.value.trim() });
   };
-  work
-    .querySelector("#new-btn")
-    ?.addEventListener("click", () => editDialog(null, true));
   for (const button of exportControls(work)) {
     button.addEventListener("click", () => {
       if (displayedQuery)
@@ -382,34 +386,72 @@ function mountTable(work: HTMLElement, item: Menu, tableMeta: Meta) {
     });
   }
   const data = work.querySelector<HTMLElement>("#table-data")!;
+  const selectRow = (row: HTMLElement) => {
+    data.querySelector("[data-row][aria-current]")?.removeAttribute("aria-current");
+    row.setAttribute("aria-current", "true");
+    data.querySelectorAll<HTMLButtonElement>("[data-edit],[data-delete]")
+      .forEach((button) => (button.disabled = false));
+  };
+  data.addEventListener("keydown", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-row]");
+    if (row && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      selectRow(row);
+    }
+  });
   data.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
-      "button",
-    );
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>("[data-row]");
+    if (row) {
+      selectRow(row);
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>("button");
     if (!button || button.disabled) return;
     const column = button.dataset.sort;
     if (column) {
       const current = displayedQuery?.sort[0];
       update({
         ...query,
-        sort: [
-          {
-            column,
-            descending: current?.column === column && !current.descending,
-          },
-        ],
+        sort: [{ column, descending: current?.column === column && !current.descending }],
       });
       bind();
-    } else if (button.dataset.edit !== undefined) {
-      editDialog(result.rows[Number(button.dataset.edit)], false);
-    } else if (
-      button.hasAttribute("data-prev") ||
-      button.hasAttribute("data-next")
-    ) {
-      page += button.hasAttribute("data-prev") ? -1 : 1;
-      void refreshTable();
+      return;
     }
+    if (button.hasAttribute("data-new")) {
+      editDialog(null, true);
+      return;
+    }
+    const selected = data.querySelector<HTMLElement>("[data-row][aria-current]");
+    if (!selected) return;
+    const record = result.rows[Number(selected.dataset.row)];
+    if (button.hasAttribute("data-edit")) editDialog(record, false);
+    if (button.hasAttribute("data-delete")) void deleteRecord(item, tableMeta, record, data);
   });
+}
+
+function recordKey(tableMeta: Meta, row: Row | null): Row {
+  return row ? Object.fromEntries(
+    tableMeta.columns.filter((column) => column.primary).map((column) => [column.name, row[column.name]]),
+  ) : {};
+}
+
+async function deleteRecord(item: Menu, tableMeta: Meta, row: Row, data: HTMLElement) {
+  data.inert = true;
+  try {
+    if (!(await confirmDelete(
+      "Удалить запись?",
+      "Связанные записи обрабатываются по правилам базы данных.",
+      "Удалить",
+    ))) return;
+    await api<void>("Write", item.entity, "delete", {}, recordKey(tableMeta, row));
+    toast("Запись удалена");
+    if (data.isConnected) await refreshTable();
+  } catch (e) {
+    toast(errView(e));
+  } finally {
+    data.inert = false;
+  }
 }
 
 let tableRequest = 0;
@@ -430,19 +472,43 @@ async function refreshTable() {
       "ReadTable",
       item.entity,
       requestedQuery,
-      100,
-      page * 100,
+      tableBatchSize,
+      0,
     );
     if (!work.isConnected || request !== tableRequest) return;
-    const lastPage = Math.max(0, Math.ceil(data.total / 100) - 1);
-    if (page > lastPage) {
-      page = lastPage;
-      await refreshTable();
-      return;
-    }
     result = data;
     displayedQuery = requestedQuery;
-    output.innerHTML = renderDataTable(data, true);
+    output.innerHTML = renderDataTable(data, meta ?? undefined);
+    const wrap = output.querySelector<HTMLElement>(".table-wrap");
+    const tableMeta = meta;
+    if (wrap && tableMeta && data.rows.length < data.total) {
+      const scrollStatus = output.querySelector<HTMLElement>("[data-scroll-status]")!;
+      const body = wrap.querySelector("tbody")!;
+      const count = output.querySelector<HTMLElement>("[data-record-count]")!;
+      const selectable = tableMeta.canUpdate || tableMeta.canDelete;
+      let loadingMore = false;
+      wrap.addEventListener("scroll", async () => {
+        if (loadingMore || output.inert || request !== tableRequest ||
+            result.rows.length >= result.total ||
+            wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight > 120) return;
+        loadingMore = true;
+        scrollStatus.textContent = "Загрузка записей…";
+        try {
+          const next = await api<Result>("ReadTable", item.entity, requestedQuery, tableBatchSize, result.rows.length);
+          if (!wrap.isConnected || request !== tableRequest) return;
+          const offset = result.rows.length;
+          body.insertAdjacentHTML("beforeend", renderRows(result.columns, next.rows, offset, selectable));
+          result.rows.push(...next.rows);
+          result.total = Math.max(result.rows.length, next.rows.length ? next.total : offset);
+          count.textContent = `Записей: ${result.total}`;
+          scrollStatus.textContent = "";
+        } catch (e) {
+          if (wrap.isConnected) scrollStatus.textContent = errView(e);
+        } finally {
+          loadingMore = false;
+        }
+      });
+    }
     const counts = [requestedQuery.filters.length, requestedQuery.sort.length];
     summary.textContent = counts.some(Boolean)
       ? `· условий: ${counts[0]}, столбцов сортировки: ${counts[1]}`
@@ -532,8 +598,7 @@ function confirmDelete(title: string, description: string, label: string) {
 function editDialog(row: Row | null, isNew: boolean) {
   const m = screen.item!,
     tableMeta = meta;
-  if (!tableMeta) return;
-  const writable = isNew || tableMeta.canUpdate;
+  if (!tableMeta || !(isNew ? tableMeta.canCreate : tableMeta.canUpdate)) return;
   const modal = document.createElement("dialog");
   modal.className = "record-window";
   const cols = tableMeta.columns.filter(
@@ -565,7 +630,7 @@ function editDialog(row: Row | null, isNew: boolean) {
       return `<div class="form-item"><label for="record-${esc(c.name)}">${esc(fieldNames[c.name] || c.name)}${!c.nullable ? " *" : ""}</label>${control}</div>`;
     })
     .join("");
-  modal.innerHTML = `<div class="modal-head"><h2>${isNew ? "Новая запись" : writable ? "Редактирование записи" : "Удаление записи"}</h2><button class="close" type="button" aria-label="Закрыть">×</button></div><p class="muted">${esc(m.caption)}</p><form><fieldset class="form-grid" ${writable ? "" : "disabled"}>${fields}</fieldset>${m.entity === "participant" && !isNew && tableMeta.canUpdate ? `<div class="row spaced"><button type="button" class="button" id="attach-consent">Прикрепить скан</button><button type="button" class="button" id="save-consent">Сохранить скан</button></div>` : ""}<div class="form-error" role="status"></div><div class="modal-actions">${!isNew && tableMeta.canDelete ? '<button type="button" class="button danger" id="delete-btn">Удалить</button>' : ""}<button type="button" class="button" id="cancel-btn">Отмена</button>${writable ? `<button type="submit" class="button primary">${isNew ? "Добавить" : "Сохранить"}</button>` : ""}</div></form>`;
+  modal.innerHTML = `<div class="modal-head"><h2>${isNew ? "Новая запись" : "Редактирование записи"}</h2><button class="close" type="button" aria-label="Закрыть">×</button></div><p class="muted">${esc(m.caption)}</p><form><fieldset class="form-grid">${fields}</fieldset>${m.entity === "participant" && !isNew && tableMeta.canUpdate ? `<div class="row spaced"><button type="button" class="button" id="attach-consent">Прикрепить скан</button><button type="button" class="button" id="save-consent">Сохранить скан</button></div>` : ""}<div class="form-error" role="status"></div><div class="modal-actions"><button type="button" class="button" id="cancel-btn">Отмена</button><button type="submit" class="button primary">${isNew ? "Добавить" : "Сохранить"}</button></div></form>`;
   document.body.append(modal);
   modal.showModal();
   modal.addEventListener("close", () => modal.remove(), { once: true });
@@ -574,20 +639,14 @@ function editDialog(row: Row | null, isNew: boolean) {
     .forEach((b) => (b.onclick = () => modal.close()));
   const output = modal.querySelector(".form-error")!;
   const form = modal.querySelector("form")!;
-  const key: Row = {};
-  if (row)
-    tableMeta.columns
-      .filter((c) => c.primary)
-      .forEach((c) => {
-        key[c.name] = row[c.name];
-      });
+  const key = recordKey(tableMeta, row);
   const submit = async (action: string, val: Row) => {
     if (form.dataset.busy) return;
     form.dataset.busy = "true";
     try {
       await api<void>("Write", m.entity, action, val, key);
       modal.close();
-      toast(action === "delete" ? "Запись удалена" : "Запись сохранена");
+      toast("Запись сохранена");
       if (screen.item?.id === m.id) await refreshTable();
     } catch (e) {
       output.innerHTML = `<div class="err">${esc(errView(e))}</div>`;
@@ -605,16 +664,6 @@ function editDialog(row: Row | null, isNew: boolean) {
         val[c.name] = c.nullable && value === "" ? null : value;
     });
     void submit(isNew ? "create" : "update", val);
-  });
-  modal.querySelector("#delete-btn")?.addEventListener("click", async () => {
-    if (
-      await confirmDelete(
-        "Удалить запись?",
-        "Связанные записи обрабатываются по правилам базы данных.",
-        "Удалить",
-      )
-    )
-      await submit("delete", {});
   });
   modal
     .querySelectorAll<HTMLButtonElement>("#attach-consent,#save-consent")
@@ -889,7 +938,7 @@ function help() {
     ],
     [
       "Список таблиц",
-      "Откройте таблицу из меню «Таблицы». Чтобы найти запись, введите часть имени, города или другого значения и нажмите Enter. Щелчок по заголовку переключает сортировку. В панели «Фильтры и сортировка» можно объединить несколько условий и задать порядок столбцов. CSV выгружает все найденные записи.",
+      "Откройте таблицу из меню «Таблицы». Чтобы найти запись, введите часть имени, города или другого значения и нажмите Enter. Щелчок по заголовку переключает сортировку. В панели «Фильтры и сортировка» можно объединить несколько условий и задать порядок столбцов. Прокрутите таблицу вниз, чтобы загрузить следующие записи. CSV выгружает все найденные записи.",
       "02_tables",
     ],
     [
@@ -899,12 +948,12 @@ function help() {
     ],
     [
       "Справочники",
-      "В меню «Справочники» выберите нужный пункт. Он откроется на странице справочников. Переключайте списки в левой колонке.",
+      "В меню «Справочники» выберите нужный пункт. Чтобы открыть другой справочник, выберите его в том же меню.",
       "03_references",
     ],
     [
       "Редактирование",
-      "Нажмите «Добавить запись» или «Изменить». Заполните обязательные поля и выберите связанные записи в списках. Для удаления подтвердите действие в открывшемся диалоге.",
+      "Кнопки «Добавить», «Удалить» и «Изменить» находятся под счётчиком записей. Чтобы изменить или удалить запись, сначала выберите строку. Подтвердите удаление в открывшемся диалоге.",
       "04_form",
     ],
     [
