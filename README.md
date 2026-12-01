@@ -4,7 +4,7 @@
 
 ## Запуск на Windows x64
 
-1. Скачайте [Start-CareerEvent.cmd](https://raw.githubusercontent.com/SergeyKrivoshchapov/courseworkBD/refs/heads/codex/coursework-final/Start-CareerEvent.cmd) и запустите двойным щелчком. При первом запуске нужен интернет. Скрипт подготовит приложение, PostgreSQL и демонстрационные данные.
+1. Скачайте [Start-CareerEvent.cmd](https://raw.githubusercontent.com/SergeyKrivoshchapov/courseworkBD/refs/heads/main/Start-CareerEvent.cmd) и запустите двойным щелчком. При первом запуске нужен интернет. Скрипт подготовит приложение, PostgreSQL и демонстрационные данные.
 2. При первом запуске задайте пароль для `manager_user` в консоли. Затем войдите в окно приложения с этим логином и паролем.
 3. Для повторного запуска используйте тот же файл. Окно запуска закрывается после выхода из приложения.
 

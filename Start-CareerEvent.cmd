@@ -89,8 +89,8 @@ try {
     if ((Test-Path (Join-Path $root 'go.work')) -or -not (Test-Path (Join-Path $root 'CareerEvent.exe'))) {
         if (-not (Test-Path (Join-Path $source 'go.work'))) {
             $sourceCache = 'source-' + (Get-FileHash -LiteralPath $env:CAREER_SCRIPT -Algorithm SHA256).Hash.Substring(0,12)
-            $snapshot = Get-Archive 'https://codeload.github.com/SergeyKrivoshchapov/courseworkBD/zip/refs/heads/codex/coursework-final' $sourceCache 'courseworkBD-codex-coursework-final\go.work'
-            $source = Join-Path $snapshot 'courseworkBD-codex-coursework-final'
+            $snapshot = Get-Archive 'https://codeload.github.com/SergeyKrivoshchapov/courseworkBD/zip/refs/heads/main' $sourceCache 'courseworkBD-main\go.work'
+            $source = Join-Path $snapshot 'courseworkBD-main'
         }
         $app = Join-Path $base 'app'
         $modules = Join-Path $app 'plugins'
