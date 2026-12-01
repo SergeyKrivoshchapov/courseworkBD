@@ -11,6 +11,7 @@ import (
 	"log"
 	"math"
 	"net/mail"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,16 +22,18 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Every operation is synchronized: PostgreSQL transaction state belongs to one connection.
 type Service struct {
-	mu                    sync.Mutex
-	conn                  *db.Conn
-	username, role        string
-	host, port, name, ssl string
-	modules               map[string]*plugin.Module
-	log                   *log.Logger
+	mu                       sync.Mutex
+	conn                     *db.Conn
+	username, role, password string
+	host, port, name, ssl    string
+	modules                  map[string]*plugin.Module
+	log                      *log.Logger
 }
 type LoginInfo struct {
 	Username string     `json:"username"`
@@ -175,12 +178,7 @@ func diagnoseLogin(host, port, database, username, ssl string) error {
 func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.conn != nil {
-		s.conn.Close()
-		s.conn = nil
-	}
-	s.username = ""
-	s.role = ""
+	s.clearSession()
 	conn, err := db.Open(host, port, name, user, password, ssl)
 	if err != nil {
 		s.audit(fmt.Sprintf("failed login %q", user))
@@ -191,22 +189,20 @@ func (s *Service) Login(host, port, name, user, password, ssl string) (LoginInfo
 	}
 	s.conn = conn
 	s.username = user
+	s.password = password
 	s.host = host
 	s.port = port
 	s.name = name
 	s.ssl = ssl
-	r, err := conn.Query(`SELECT app_meta.session_role() AS role_code`)
-	if err != nil || len(r.Rows) != 1 || as(r.Rows[0]["role_code"]) == "" {
-		conn.Close()
-		s.conn = nil
-		return LoginInfo{}, errors.New("для пользователя не настроены права приложения: выполните sql/bootstrap_app.sql")
+	role, err := connectionRole(conn)
+	if err != nil {
+		s.clearSession()
+		return LoginInfo{}, err
 	}
-	s.role = as(r.Rows[0]["role_code"])
+	s.role = role
 	menu, e := s.menuLocked()
 	if e != nil {
-		conn.Close()
-		s.conn = nil
-		s.username, s.role = "", ""
+		s.clearSession()
 		return LoginInfo{}, e
 	}
 	s.audit("login user=" + user + " role=" + s.role)
@@ -216,17 +212,61 @@ func (s *Service) Logout() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.audit("logout user=" + s.username)
+	s.clearSession()
+}
+func (s *Service) clearSession() {
 	if s.conn != nil {
 		s.conn.Close()
 		s.conn = nil
 	}
-	s.username = ""
-	s.role = ""
+	s.username, s.role, s.password = "", "", ""
 }
+
+func connectionRole(conn *db.Conn) (string, error) {
+	result, err := conn.Query(`SELECT app_meta.session_role() AS role_code`)
+	if err != nil {
+		return "", err
+	}
+	if len(result.Rows) != 1 || as(result.Rows[0]["role_code"]) == "" {
+		return "", errors.New("для пользователя не настроены права приложения")
+	}
+	return as(result.Rows[0]["role_code"]), nil
+}
+
 func (s *Service) ensure() error {
-	if s.conn == nil {
+	if s.username == "" {
 		return errors.New("сначала выполните вход")
 	}
+	if s.conn != nil {
+		if s.conn.Ping() == nil {
+			return nil
+		}
+		s.conn.Close()
+		s.conn = nil
+	}
+
+	// Reconnect before an operation starts. A failed operation may already
+	// have changed the database and must never be replayed automatically.
+	conn, err := db.Open(s.host, s.port, s.name, s.username, s.password, s.ssl)
+	if errors.Is(err, db.ErrCredentials) {
+		s.clearSession()
+		return errors.New("учётные данные изменились. Выйдите из профиля и войдите снова")
+	}
+	if err != nil {
+		return fmt.Errorf("не удалось восстановить соединение: %w", err)
+	}
+	role, err := connectionRole(conn)
+	if err != nil {
+		conn.Close()
+		return fmt.Errorf("не удалось восстановить сеанс: %w", err)
+	}
+	if role != s.role {
+		conn.Close()
+		s.clearSession()
+		return errors.New("роль пользователя изменилась. Выйдите из профиля и войдите снова")
+	}
+	s.conn = conn
+	s.audit("connection restored user=" + s.username)
 	return nil
 }
 func as(v any) string {
@@ -436,6 +476,11 @@ func checkValue(column Column, v any) error {
 		if err != nil || address.Address != text {
 			return errors.New("введите электронную почту в формате name@example.org")
 		}
+	case "consent_url", "stream_url":
+		address, err := url.Parse(text)
+		if err != nil || address.Hostname() == "" || (address.Scheme != "https" && address.Scheme != "http") {
+			return fmt.Errorf("поле %s: укажите ссылку с http:// или https://", column.Name)
+		}
 	case "event_date":
 		if _, err := time.Parse("2006-01-02", text); err != nil {
 			return errors.New("укажите дату в формате ГГГГ-ММ-ДД")
@@ -449,10 +494,35 @@ func checkValue(column Column, v any) error {
 	return nil
 }
 
+func recordWriteError(action string, err error) error {
+	var pg *pgconn.PgError
+	if !errors.As(err, &pg) {
+		return err
+	}
+	switch pg.Code {
+	case "23502":
+		return fmt.Errorf("обязательное поле %s не заполнено", pg.ColumnName)
+	case "23503":
+		if action == "delete" {
+			return errors.New("Нельзя удалить запись: на неё ссылаются другие записи.")
+		}
+		return errors.New("Выбранная связанная запись не существует.")
+	case "23505":
+		return errors.New("запись с таким уникальным значением уже существует")
+	case "23514":
+		return errors.New("значение нарушает ограничение таблицы: проверьте диапазон и обязательные поля выбранного формата")
+	case "22P02", "22003", "22001", "22007", "22008":
+		return errors.New("проверьте формат, длину и диапазон введённых значений")
+	default:
+		return fmt.Errorf("PostgreSQL не сохранил изменение (SQLSTATE %s)", pg.Code)
+	}
+}
+
 func (s *Service) Write(table, action string, values, key map[string]any) (err error) {
 	defer func() {
 		if err != nil {
 			s.audit(fmt.Sprintf("write rejected table=%q operation=%q", table, action))
+			err = recordWriteError(action, err)
 		}
 	}()
 	s.mu.Lock()
@@ -628,9 +698,22 @@ func (s *Service) RunSQL(query string) (QueryResponse, error) {
 	}
 	q := strings.TrimSpace(query)
 	if len(q) > 20000 || !readQuery.MatchString(q) || strings.ContainsRune(q, 0) {
-		return QueryResponse{}, errors.New("введите один запрос SELECT или WITH длиной до 20 000 байт")
+		return QueryResponse{}, errors.New("введите один запрос SELECT длиной до 20 000 байт. Допускается WITH, завершающийся SELECT")
 	}
-	r, e := s.conn.ReadOnly(q)
+	// Keep settings and locks from user-entered SELECT expressions off the app session.
+	conn, e := db.Open(s.host, s.port, s.name, s.username, s.password, s.ssl)
+	if e != nil {
+		return QueryResponse{}, e
+	}
+	defer conn.Close()
+	role, e := connectionRole(conn)
+	if e != nil {
+		return QueryResponse{}, e
+	}
+	if role != s.role {
+		return QueryResponse{}, errors.New("роль пользователя изменилась. Выйдите из профиля и войдите снова")
+	}
+	r, e := conn.SelectOnly(q)
 	if e != nil {
 		s.audit("SQL error user=" + s.username)
 		return QueryResponse{}, e
@@ -748,10 +831,9 @@ func (s *Service) ChangePassword(old, newPass string) error {
 	if e != nil {
 		return errors.New("не удалось изменить пароль PostgreSQL")
 	}
-	if e == nil {
-		s.audit("password change user=" + s.username)
-	}
-	return e
+	s.password = newPass
+	s.audit("password change user=" + s.username)
+	return nil
 }
 func (s *Service) ExportCSV(columns []string, rows []map[string]any) ([]byte, error) {
 	if len(columns) > 100 || len(rows) > maxExportRows {

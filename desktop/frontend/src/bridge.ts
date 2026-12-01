@@ -56,7 +56,7 @@ declare global {
 export async function api<T>(method: string, ...args: unknown[]): Promise<T> {
   const fn = window.go?.main?.DesktopApp?.[method];
   if (!fn)
-    throw new Error("Сервис приложения недоступен. Откройте CareerEvent.");
+    throw new Error("Сервис приложения недоступен. Откройте приложение «Профориентационные мероприятия».");
   return (await fn(...args)) as T;
 }
 

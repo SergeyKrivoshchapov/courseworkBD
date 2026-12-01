@@ -1,15 +1,12 @@
 digraph G {
 graph [rankdir=LR bgcolor=white pad=.12 ranksep=.65]
-node [fontname="Liberation Serif" fontsize=12 shape=box style="rounded,filled" fillcolor="#edf2f9" color="#34435c"]
-edge [fontname="Liberation Serif" fontsize=10 color="#34435c"]
-
-staff [label="Сотрудники мероприятия"]
-reg [label="Новый пользователь"]
-s [shape=ellipse label="0\nCareerEvent"]
-staff -> s [label="логин, карточки,\nпредпочтения, запросы"]
-s -> staff [label="меню, таблицы, назначения,\nCSV и графики"]
-reg -> s [label="логин и пароль"]
-s -> reg [label="статус регистрации,\nкаталог мастер-классов"]
-{rank=same; staff; reg}
-
+node [fontname="Liberation Serif" fontsize=12 shape=box color=black]
+edge [fontname="Liberation Serif" fontsize=10 color=black]
+staff [label="Сотрудники\nмероприятия"]
+admin [label="Администратор"]
+s [label="0\nПрофориентационное\nмероприятие"]
+staff -> s [label="Учётные данные, карточки,\nпредпочтения, запросы"]
+s -> staff [label="Меню, таблицы, назначения,\nCSV и графики" constraint=false]
+s -> admin [label="Статус входа и меню"]
+admin -> s [label="Логин и пароль" constraint=false]
 }

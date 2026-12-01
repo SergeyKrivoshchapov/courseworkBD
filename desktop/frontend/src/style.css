@@ -192,12 +192,16 @@ a {
   min-width: 0;
 }
 .header-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   grid-column: 3;
   justify-self: end;
   min-width: 0;
   max-width: 100%;
 }
 .account-label {
+  min-width: 0;
   display: grid;
   gap: 2px;
   color: var(--ink);
@@ -682,6 +686,13 @@ a {
   background: #0f1831;
   color: #cfdefa;
 }
+#query-text::placeholder {
+  color: var(--muted);
+}
+#query-text:read-only {
+  background: var(--surface-alt);
+  color: var(--muted);
+}
 .footer-note {
   margin-top: 23px;
   font-size: 11px;
@@ -737,9 +748,15 @@ a {
   }
 }
 @media (max-width: 850px) {
-  .app-header .brand,
-  .header-account {
-    display: none;
+  .app-header .main-nav {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .app-header .header-account {
+    grid-row: 1;
   }
 }
 @media (max-width: 760px) {

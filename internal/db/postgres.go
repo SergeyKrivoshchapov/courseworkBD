@@ -14,6 +14,7 @@ import (
 )
 
 var ErrCredentials = errors.New("неверный логин или пароль")
+var ErrDisconnected = errors.New("соединение с PostgreSQL прервано. Проверьте результат операции и при необходимости повторите её")
 
 type Conn struct{ conn *pgx.Conn }
 
@@ -59,7 +60,7 @@ func Open(host, port, name, user, pass, sslmode string) (*Conn, error) {
 			case "28P01":
 				return nil, ErrCredentials
 			case "3D000":
-				return nil, errors.New("база CareerEvent не найдена")
+				return nil, errors.New("база данных «Профориентационные мероприятия» не найдена")
 			case "42501", "28000":
 				return nil, errors.New("PostgreSQL запрещает подключение для этой учётной записи")
 			default:
@@ -69,6 +70,12 @@ func Open(host, port, name, user, pass, sslmode string) (*Conn, error) {
 		return nil, errors.New("нет соединения с PostgreSQL: проверьте запуск сервера и параметры подключения")
 	}
 	return &Conn{conn}, nil
+}
+
+func (c *Conn) Ping() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	return c.conn.Ping(ctx)
 }
 
 func (c *Conn) Close() {
@@ -124,6 +131,9 @@ func (c *Conn) query(limit int, sql string, args ...any) (Result, error) {
 		readColumns()
 	}
 	_, err := reader.Close()
+	if err != nil && c.conn.IsClosed() {
+		return Result{}, ErrDisconnected
+	}
 	return out, err
 }
 
@@ -134,13 +144,36 @@ func (c *Conn) Exec(sql string, args ...any) error {
 
 func Quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `""`) + `"` }
 
+const reportLimit = 5000
+
 func (c *Conn) ReadOnly(sql string, args ...any) (Result, error) {
+	return c.inReadOnlyTransaction(func() (Result, error) {
+		return c.query(reportLimit, sql, args...)
+	})
+}
+
+// SelectOnly lets PostgreSQL validate that the input can be used as a SELECT.
+// ExecParams enforces a single statement, including when declaring the cursor.
+func (c *Conn) SelectOnly(sql string) (Result, error) {
+	return c.inReadOnlyTransaction(func() (Result, error) {
+		if err := c.Exec("DECLARE career_query NO SCROLL CURSOR WITHOUT HOLD FOR \n" + sql); err != nil {
+			return Result{}, err
+		}
+		return c.query(reportLimit, fmt.Sprintf("FETCH FORWARD %d FROM career_query", reportLimit+1))
+	})
+}
+
+func (c *Conn) inReadOnlyTransaction(run func() (Result, error)) (Result, error) {
 	if err := c.Exec("BEGIN READ ONLY"); err != nil {
 		return Result{}, err
 	}
-	defer c.Exec("ROLLBACK")
+	defer func() {
+		if err := c.Exec("ROLLBACK"); err != nil {
+			c.Close()
+		}
+	}()
 	if err := c.Exec("SET LOCAL statement_timeout = '5s'"); err != nil {
 		return Result{}, err
 	}
-	return c.query(5000, sql, args...)
+	return run()
 }

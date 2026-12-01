@@ -30,11 +30,13 @@ SOURCES = [
     "Canvas API / MDN Web Docs. — URL: https://developer.mozilla.org/en-US/docs/Web/API/Canvas_API (дата обращения: 28.11.2026). — Текст : электронный.",
     "Compose file reference / Docker. — URL: https://docs.docker.com/reference/compose-file/ (дата обращения: 28.11.2026). — Текст : электронный.",
     "Kosasih W, P. Performance Comparison of Tauri and Electron Frameworks in Multiplatform Desktop Application Development / P. Kosasih W, M. Engel // bit-Tech. — 2026. — Vol. 8, no. 3. — P. 3875–3882. — DOI 10.32877/bt.v8i3.3733.",
+    "Web Application Packaging – Deploying Web Applications as Traditional Desktop Applications in CERN’s Control Centre / M. H. von Hohenbühel, S. Deghaye, E. Galatas [et al.] // Proceedings of ICALEPCS 2023. — Geneva : JACoW Publishing, 2023. — P. 746–751. — DOI 10.18429/JACoW-ICALEPCS2023-TUPDP090.",
     "Electron Documentation. Process Model / OpenJS Foundation. — URL: https://www.electronjs.org/docs/latest/tutorial/process-model (дата обращения: 29.11.2026). — Текст : электронный.",
     "Tauri Documentation. Architecture / Tauri Programme. — URL: https://v2.tauri.app/concept/architecture/ (дата обращения: 29.11.2026). — Текст : электронный.",
+    "Weber, S. J. PyMoDAQ: An open-source Python-based software for modular data acquisition / S. J. Weber // Review of Scientific Instruments. — 2021. — Vol. 92, no. 4. — Art. 045104. — DOI 10.1063/5.0032116.",
     "Qt for Python. PySide6 / The Qt Company. — URL: https://doc.qt.io/qtforpython-6/ (дата обращения: 29.11.2026). — Текст : электронный.",
     "Visual Studio Code Documentation. Go and Visual Studio Code / Microsoft. — URL: https://code.visualstudio.com/docs/languages/go (дата обращения: 29.11.2026). — Текст : электронный.",
-    "Krivoshchapov, S. CareerEvent : программный проект. Ветка codex/coursework-final / S. Krivoshchapov. — URL: https://github.com/SergeyKrivoshchapov/courseworkBD/tree/codex/coursework-final (дата обращения: 29.11.2026). — Текст : электронный.",
+    "Krivoshchapov, S. «Профориентационное мероприятие» : программный проект. Ветка codex/coursework-final / S. Krivoshchapov. — URL: https://github.com/SergeyKrivoshchapov/courseworkBD/tree/codex/coursework-final (дата обращения: 29.11.2026). — Текст : электронный.",
     "ГОСТ 7.32–2017. Система стандартов по информации, библиотечному и издательскому делу. Отчёт о научно-исследовательской работе. Структура и правила оформления : межгосударственный стандарт. — Москва : Стандартинформ, 2017. — Текст : непосредственный.",
     "ГОСТ Р 7.0.100–2018. Система стандартов по информации, библиотечному и издательскому делу. Библиографическая запись. Библиографическое описание. Общие требования и правила составления : национальный стандарт Российской Федерации. — Москва : Стандартинформ, 2018. — Текст : непосредственный.",
 ]
@@ -93,13 +95,63 @@ class Report:
             st.paragraph_format.keep_with_next = True
             st.paragraph_format.page_break_before = level == 1
             st.paragraph_format.line_spacing = 1.5
-        for name, size in (("Report Caption", 14), ("Report Code", 12), ("Report Table", 12), ("Report Formula", 14)):
-            st = styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
-            st.base_style = standard
-            font(st, size)
-            st.paragraph_format.first_line_indent = Cm(0)
-            st.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-            st.paragraph_format.line_spacing = 1 if size < 14 else 1.5
+        body = self.paragraph_style("Основной текст отчёта")
+        self.paragraph_style("Элемент списка", body.name)
+        self.paragraph_style("Сокращение и обозначение", body.name)
+        self.paragraph_style("Библиографическая запись", body.name)
+        for level in (2, 3):
+            st = self.paragraph_style(f"Заголовок {level} с новой страницы", f"Heading {level}",
+                                      page_break_before=True)
+            st._element.get_or_add_pPr().append(node("outlineLvl", val=level - 1))
+        self.paragraph_style("Заголовок структурного элемента", "Heading 1",
+                             alignment=WD_ALIGN_PARAGRAPH.CENTER, first_line_indent=Cm(0))
+        st = styles["Заголовок структурного элемента"]
+        st._element.get_or_add_pPr().append(node("outlineLvl", val=0))
+        st = self.paragraph_style("Заголовок вне содержания", alignment=WD_ALIGN_PARAGRAPH.CENTER,
+                                  first_line_indent=Cm(0), page_break_before=True)
+        st.font.bold = True
+        st = self.paragraph_style("Название приложения", "Heading 2",
+                                  alignment=WD_ALIGN_PARAGRAPH.CENTER, first_line_indent=Cm(0))
+        st._element.get_or_add_pPr().append(node("outlineLvl", val=1))
+
+        cover = self.paragraph_style("Титульный лист", alignment=WD_ALIGN_PARAGRAPH.CENTER,
+                                     first_line_indent=Cm(0))
+        for name, space, bold in (
+            ("Кафедра", 10, False), ("Вид работы", 65, True), ("Тема работы", 12, True),
+            ("Дисциплина", 8, False), ("Город и год", 39, False),
+        ):
+            st = self.paragraph_style(f"Титульный лист — {name}", cover.name, space_before=Pt(space))
+            if bold:
+                st.font.bold = True
+        self.paragraph_style("Отступ перед подписями", first_line_indent=Cm(0), space_before=Pt(30))
+        self.paragraph_style("Реквизиты титульного листа", first_line_indent=Cm(0),
+                             alignment=WD_ALIGN_PARAGRAPH.LEFT, line_spacing=1.3)
+
+        self.paragraph_style("Ссылка на рисунок или таблицу", body.name, keep_with_next=True)
+        self.paragraph_style("Ссылка на таблицу с новой страницы", "Ссылка на рисунок или таблицу",
+                             page_break_before=True)
+        self.paragraph_style("Рисунок", alignment=WD_ALIGN_PARAGRAPH.CENTER,
+                             first_line_indent=Cm(0), keep_with_next=True)
+        self.paragraph_style("Подпись рисунка", alignment=WD_ALIGN_PARAGRAPH.CENTER,
+                             first_line_indent=Cm(0))
+        self.paragraph_style("Подпись таблицы", alignment=WD_ALIGN_PARAGRAPH.LEFT,
+                             first_line_indent=Cm(0), keep_with_next=True)
+        code = self.paragraph_style("Листинг кода", alignment=WD_ALIGN_PARAGRAPH.LEFT,
+                                    first_line_indent=Cm(0), line_spacing=1)
+        code.font.size = Pt(12)
+        self.paragraph_style("Подпись листинга", body.name)
+        cell = self.paragraph_style("Текст таблицы", alignment=WD_ALIGN_PARAGRAPH.LEFT,
+                                    first_line_indent=Cm(0), line_spacing=1, keep_with_next=True)
+        cell.font.size = Pt(12)
+        self.paragraph_style("Последняя строка таблицы", cell.name, keep_with_next=False)
+        self.paragraph_style("Заголовок столбца", cell.name).font.bold = True
+        formula = self.paragraph_style("Формула", alignment=WD_ALIGN_PARAGRAPH.LEFT,
+                                       first_line_indent=Cm(0), space_before=Pt(14),
+                                       space_after=Pt(14), keep_with_next=True)
+        formula.paragraph_format.tab_stops.add_tab_stop(Cm(8.25), WD_TAB_ALIGNMENT.CENTER)
+        formula.paragraph_format.tab_stops.add_tab_stop(Cm(16.5), WD_TAB_ALIGNMENT.RIGHT)
+        for name, base in (("Таблица отчёта", "Table Grid"), ("Реквизиты на титуле", "Normal Table")):
+            styles.add_style(name, WD_STYLE_TYPE.TABLE).base_style = styles[base]
         for level in range(1, 4):
             st = styles.add_style(f"TOC {level}", WD_STYLE_TYPE.PARAGRAPH)
             st.base_style = standard
@@ -108,38 +160,39 @@ class Report:
             st.paragraph_format.left_indent = Cm((level - 1) * .50)
             st.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
             st.paragraph_format.tab_stops.add_tab_stop(Cm(16.5), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        page = self.paragraph_style("Номер страницы", first_line_indent=Cm(0),
+                                    right_indent=Cm(1.5), alignment=WD_ALIGN_PARAGRAPH.CENTER)
         footer = sec.footer.paragraphs[0]
-        footer.paragraph_format.first_line_indent = Cm(0)
-        footer.paragraph_format.right_indent = Cm(1.5)
-        footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        field = node("fldSimple", instr="PAGE")
-        footer._p.append(field)
-        sec.first_page_footer.paragraphs[0].text = ""
+        footer.style = page
+        footer._p.append(node("fldSimple", instr="PAGE"))
+        sec.first_page_footer.paragraphs[0].style = page
         self.doc.settings.element.append(node("updateFields", val="true"))
         self.doc.core_properties.title = TITLE
         self.doc.core_properties.author = "Кривощапов Сергей Владиславович"
         self.doc.core_properties.subject = "Курсовая работа по дисциплине «Базы данных». Вариант 31."
 
-    def cover(self, kind="КУРСОВОЙ РАБОТЕ", title=TITLE):
-        def center(t, before=0, bold=False):
-            p = self.doc.add_paragraph()
-            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            p.paragraph_format.first_line_indent = Cm(0)
-            p.paragraph_format.space_before = Pt(before)
-            p.add_run(t).bold = bold
+    def paragraph_style(self, name, base="Normal", **properties):
+        styles = self.doc.styles
+        style = styles.add_style(name, WD_STYLE_TYPE.PARAGRAPH)
+        style.base_style = styles[base]
+        for key, value in properties.items():
+            setattr(style.paragraph_format, key, value)
+        return style
 
-        center("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РФ")
-        center("ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ\nОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ")
-        center("«НОВОСИБИРСКИЙ ГОСУДАРСТВЕННЫЙ\nТЕХНИЧЕСКИЙ УНИВЕРСИТЕТ»")
-        center("Кафедра автоматизированных систем управления", 10)
-        center(f"ОТЧЁТ\nпо {kind}", 65, True)
-        center(title, 12, True)
-        center("по дисциплине «Базы данных»", 8)
-        center("Вариант 31", 0)
-        p = self.doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(30)
-        p.paragraph_format.first_line_indent = Cm(0)
-        tab = self.doc.add_table(rows=1, cols=2)
+    def cover(self, kind="КУРСОВОЙ РАБОТЕ", title=TITLE):
+        for text, style in (
+            ("МИНИСТЕРСТВО НАУКИ И ВЫСШЕГО ОБРАЗОВАНИЯ РФ", ""),
+            ("ФЕДЕРАЛЬНОЕ ГОСУДАРСТВЕННОЕ БЮДЖЕТНОЕ\nОБРАЗОВАТЕЛЬНОЕ УЧРЕЖДЕНИЕ ВЫСШЕГО ОБРАЗОВАНИЯ", ""),
+            ("«НОВОСИБИРСКИЙ ГОСУДАРСТВЕННЫЙ\nТЕХНИЧЕСКИЙ УНИВЕРСИТЕТ»", ""),
+            ("Кафедра автоматизированных систем управления", "Кафедра"),
+            (f"ОТЧЁТ\nпо {kind}", "Вид работы"),
+            (title, "Тема работы"),
+            ("по дисциплине «Базы данных»", "Дисциплина"),
+            ("Вариант 31", ""),
+        ):
+            self.p(text, f"Титульный лист — {style}" if style else "Титульный лист")
+        self.p("", "Отступ перед подписями")
+        tab = self.doc.add_table(rows=1, cols=2, style="Реквизиты на титуле")
         tab.autofit = False
         for i, (w, text) in enumerate([
             (8.7, "Выполнил\nСтудент гр. АВТ-414, АВТФ\nКривощапов Сергей Владиславович\n\n«___» ____________ 2026 г.\n_______________________\nПодпись"),
@@ -149,32 +202,23 @@ class Report:
             cell = tab.cell(0, i)
             cell.width = Cm(w)
             cell.text = text
-            c = cell.paragraphs[0]
-            c.paragraph_format.first_line_indent = Cm(0)
-            c.paragraph_format.line_spacing = 1.3
-            c.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        center("Новосибирск 2026", 39)
+            cell.paragraphs[0].style = "Реквизиты титульного листа"
+        self.p("Новосибирск 2026", "Титульный лист — Город и год")
 
-    def p(self, text):
-        return self.doc.add_paragraph(text)
+    def p(self, text, style="Основной текст отчёта"):
+        return self.doc.add_paragraph(text, style)
 
     def paragraphs(self, text):
         for paragraph in text.strip().split("\n\n"):
             self.p(paragraph.replace("\n", " "))
 
     def structural(self, title, include=True):
-        p = self.doc.add_paragraph(title, "Heading 1" if include else "Normal")
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.first_line_indent = Cm(0)
-        p.paragraph_format.page_break_before = True
-        p.runs[0].bold = True
-        return p
+        style = "Заголовок структурного элемента" if include else "Заголовок вне содержания"
+        return self.p(title, style)
 
     def heading(self, level, title, new_page=False):
-        p = self.doc.add_paragraph(title, f"Heading {level}")
-        if new_page:
-            p.paragraph_format.page_break_before = True
-        return p
+        style = f"Заголовок {level} с новой страницы" if new_page and level > 1 else f"Heading {level}"
+        return self.p(title, style)
 
     def toc(self):
         instruction = node("instrText")
@@ -199,8 +243,7 @@ class Report:
                 if index == len(self.toc_entries) - 1:
                     paragraph.add_run()._r.append(node("fldChar", fldCharType="end"))
             return
-        p = self.doc.add_paragraph()
-        p.paragraph_format.first_line_indent = Cm(0)
+        p = self.doc.add_paragraph(style="TOC 1")
         r = p.add_run()
         r._r.append(node("fldChar", fldCharType="begin"))
         r._r.append(instruction)
@@ -216,7 +259,7 @@ class Report:
 
     def save(self, output):
         for index, paragraph in enumerate(self.doc.paragraphs):
-            if paragraph.style.name.startswith("Heading "):
+            if paragraph.style._element.xpath("./w:pPr/w:outlineLvl"):
                 bookmark = node("bookmarkStart", id=index, name=self.bookmark_name(paragraph.text))
                 paragraph._p.insert(1, bookmark)
                 paragraph._p.append(node("bookmarkEnd", id=index))
@@ -224,7 +267,7 @@ class Report:
 
     def list(self, items, numbered=False):
         for i, text in enumerate(items, 1):
-            self.p(f"{i}) {text}" if numbered else f"– {text}")
+            self.p(f"{i}) {text}" if numbered else f"– {text}", "Элемент списка")
 
     def figure(self, path, caption, relation, appendix=False, width=16.5, max_height=15.8):
         if appendix:
@@ -233,29 +276,19 @@ class Report:
         else:
             self.figures += 1
             number = str(self.figures)
-        intro = self.p(f"На рисунке {number} {relation}")
-        intro.paragraph_format.keep_with_next = True
+        self.p(f"На рисунке {number} {relation}", "Ссылка на рисунок или таблицу")
         path = ASSETS / path
         with Image.open(path) as im:
             width = min(width, max_height * im.width / im.height)
-        p = self.doc.add_paragraph()
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        p.paragraph_format.first_line_indent = Cm(0)
-        p.paragraph_format.keep_with_next = True
-        p.add_run().add_picture(str(path), width=Cm(width))
-        p = self.doc.add_paragraph(f"Рисунок {number} – {caption}", "Report Caption")
-        p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        self.p("", "Рисунок").add_run().add_picture(str(path), width=Cm(width))
+        self.p(f"Рисунок {number} – {caption}", "Подпись рисунка")
 
     def table(self, title, headers, rows, widths, reference=None, new_page=False):
         self.tables += 1
-        para = self.p(reference or f"В таблице {self.tables} приведено описание.")
-        if new_page:
-            para.paragraph_format.page_break_before = True
-        para.paragraph_format.keep_with_next = True
-        heading = self.doc.add_paragraph(f"Таблица {self.tables} – {title}", "Report Caption")
-        heading.paragraph_format.keep_with_next = True
-        table = self.doc.add_table(rows=0, cols=len(headers))
-        table.style = "Table Grid"
+        style = "Ссылка на таблицу с новой страницы" if new_page else "Ссылка на рисунок или таблицу"
+        self.p(reference or f"В таблице {self.tables} приведено описание.", style)
+        self.p(f"Таблица {self.tables} – {title}", "Подпись таблицы")
+        table = self.doc.add_table(rows=0, cols=len(headers), style="Таблица отчёта")
         table.autofit = False
         for cell, width in zip(table.columns, widths):
             cell.width = Cm(width)
@@ -270,27 +303,23 @@ class Report:
                 cell = row.cells[j]
                 cell.width = Cm(widths[j])
                 p = cell.paragraphs[0]
-                p.style = "Report Table"
-                p.paragraph_format.keep_with_next = i < len(full) - 1
-                p.paragraph_format.keep_with_next = i < len(full) - 1
-                p.add_run(str(text)).bold = i == 0
+                if i == 0:
+                    p.style = "Заголовок столбца"
+                elif i == len(full) - 1:
+                    p.style = "Последняя строка таблицы"
+                else:
+                    p.style = "Текст таблицы"
+                p.add_run(str(text))
 
     def formula(self, expression):
         self.formulas += 1
-        p = self.doc.add_paragraph(style="Report Formula")
-        f = p.paragraph_format
-        f.space_before = f.space_after = Pt(14)
-        f.tab_stops.add_tab_stop(Cm(8.25), WD_TAB_ALIGNMENT.CENTER)
-        f.tab_stops.add_tab_stop(Cm(16.5), WD_TAB_ALIGNMENT.RIGHT)
-        p.add_run(f"\t{expression}\t({self.formulas})")
-        p.paragraph_format.keep_with_next = True
+        self.p(f"\t{expression}\t({self.formulas})", "Формула")
 
     def listing(self, filename, start, end):
         lines = (ROOT / filename).read_text().splitlines()
-        self.p(f"Файл {filename}.")
+        self.p(f"Файл {filename}.", "Подпись листинга")
         for text in lines[start - 1:end]:
-            p = self.doc.add_paragraph(style="Report Code")
-            p.add_run(text.expandtabs(4))
+            self.p(text.expandtabs(4), "Листинг кода")
 
 
 def clauses(s):
@@ -411,7 +440,7 @@ def set_up_report(r, pages):
 
     Цель работы — освоить принципы проектирования базы данных, интеграции приложения с системой управления базами данных и разработки графического интерфейса. В ходе работы сформирована схема варианта 31, разработаны экранные формы и ролевая модель, реализованы документы, распределение участников и аналитика.
 
-    Применены методы анализа требований, моделирования сущностей и связей, нормализации отношений, разработки реляционных запросов и функционального тестирования. Получено настольное приложение CareerEvent с клиентом Go/Wails, базой PostgreSQL и динамическими модулями. Реализованы фильтры по столбцам, многоуровневая сортировка, экспорт CSV и аналитическая панель с шестью графиками. На учебном наборе распределены все 11 участников при сумме приоритетов 13. Приложение предназначено для сопровождения университетских профориентационных мероприятий.
+    Применены методы анализа требований, моделирования сущностей и связей, нормализации отношений, разработки реляционных запросов и функционального тестирования. Получено настольное приложение «Профориентационное мероприятие» с клиентом Go/Wails, базой PostgreSQL и динамическими модулями. Реализованы фильтры по столбцам, многоуровневая сортировка, экспорт CSV и аналитическая панель с шестью графиками. На учебном наборе распределены все 11 участников при сумме приоритетов 13. Приложение предназначено для сопровождения университетских профориентационных мероприятий.
     """)
     r.structural("СОДЕРЖАНИЕ", include=False)
     r.toc()
@@ -430,7 +459,7 @@ def set_up_report(r, pages):
         "PDF (Portable Document Format) — формат электронного документа",
         "DLL (Dynamic-Link Library) — динамически подключаемая библиотека Windows",
     ):
-        r.p(term)
+        r.p(term, "Сокращение и обозначение")
     r.structural("ВВЕДЕНИЕ")
     r.paragraphs("""
     Университетские профориентационные мероприятия объединяют школьников, преподавателей, организаторов и волонтёров. Ручное ведение параллельных списков затрудняет поиск последних изменений, проверку вместимости аудиторий и подготовку согласованных отчётов. Одна реляционная база позволяет поддерживать ссылки между записью школьника, его приоритетами, расписанием и итоговым назначением.
@@ -493,7 +522,7 @@ def analysis(r):
     ],[3.2,6.6,6.7],"В таблице 1 приведены источники и результаты основных операций.")
     r.p("Входная форма участника содержит ФИО, город, учебное заведение, класс, электронный адрес, телефон, формат участия и ссылку на согласие. Город и учреждение выбираются из справочников. При наличии файла согласия к сохранённой карточке прикрепляется скан. Для фильтра таблицы входным набором служат столбец, оператор и значение. До применения может быть задано несколько условий.")
     r.p("В выходной форме «Расписание мастер-классов» выводятся идентификатор, название занятия, дата, формат, вместимость и аудитории. Например, занятие «Веб-программирование» имеет очный формат, проводится 01.11.2026 в аудитории 101 и рассчитано на 30 мест. При экспорте результата SQL набор столбцов соответствует запросу. CSV содержит строку заголовков и значения с разделителем «точка с запятой».")
-    r.figure("report-diagrams/01-context.png","Контекстная диаграмма DFD","показаны информационные потоки между CareerEvent и пользовательскими группами.")
+    r.figure("report-diagrams/01-context.png","Контекстная диаграмма DFD","показаны информационные потоки между «Профориентационное мероприятие» и пользовательскими группами.")
     r.figure("report-diagrams/02-dfd.png","Диаграмма потоков данных первого уровня","показано взаимодействие прикладных процессов с хранилищами. Стрелки обозначают передачу данных.")
     r.heading(2,"1.3 Проектирование ролевой модели системы",True)
     r.paragraphs("""
@@ -547,20 +576,20 @@ def design(r):
         "Окно входа содержит поля логина и пароля. После входа открывается первая доступная таблица.",
         "Верхнее горизонтальное меню показывает доступные разделы. Пункт «Таблицы» раскрывает список таблиц текущей роли.",
         "Для доступных справочников и основных таблиц поддерживаются CRUD, общий поиск, совмещаемые фильтры по столбцам, сортировка по нескольким столбцам, подгрузка записей при прокрутке и экспорт в CSV.",
-        "В документах доступны шесть SQL-шаблонов, ручной ввод SELECT или WITH, таблица результата и экспорт CSV.",
+        "В документах доступны шесть SQL-шаблонов, ручной ввод одиночного SELECT, в том числе с читающим WITH, таблица результата и экспорт CSV.",
         "Аналитика показывает шесть графиков, поддерживает фильтр по датам, обновление и сохранение PNG или PDF.",
         "В справке есть руководство и сведения о программе. В меню «Разное» есть три настройки, смена пароля и выход.",
         "Алгоритм назначения учитывает приоритеты, формат участия и вместимость очных мастер-классов.",
     ])
     r.heading(3,"2.3.2 Нефункциональные требования")
     r.paragraphs("""
-    Зависимые записи защищаются ограничениями PostgreSQL. SQL для поиска, фильтрации и редактирования параметризован. Светлая и тёмная темы обеспечивают различимость надписей в том числе в таблицах, формах, списках и графиках. Запрос отчёта выполняется в транзакции READ ONLY с лимитом 5 секунд на выполнение в СУБД и выдачей до 5000 строк. Результат хеширования пароля хранится средствами SCRAM-SHA-256. Формы выдают сообщения валидации, а операции входа, записи и назначения отражаются в локальном журнале без паролей и текстов запросов.
+    Зависимые записи защищаются ограничениями PostgreSQL. SQL для поиска, фильтрации и редактирования параметризован. Светлая и тёмная темы обеспечивают различимость надписей в том числе в таблицах, формах, списках и графиках. Запрос отчёта выполняется в транзакции READ ONLY с ограничением времени выполнения в СУБД и выдачей до 5000 строк. Результат хеширования пароля хранится средствами SCRAM-SHA-256. Формы выдают сообщения валидации, а операции входа, записи и назначения отражаются в локальном журнале без паролей и текстов запросов.
 
     Предусмотрены Linux x86-64 с WebKitGTK 4.1 и Windows x64 с Microsoft Edge WebView2. Клиент и сервер PostgreSQL могут быть запущены на одном компьютере. Команды создания и обновления установки приведены в приложении А.
     """)
     r.heading(3,"2.3.3 Компоненты и связи")
     r.p("Данные предметной области и права ролей хранятся в PostgreSQL [2]. Wails связывает графический интерфейс и экземпляр DesktopApp [3]. Контроллер передаёт именованные операции сервису Go. Сервис управляет сеансом PostgreSQL, проверяет права и загружает динамические модули. Модули обмениваются данными с сервисом через JSON, передаваемый по C ABI. Выделенная модулем строка освобождается вызовом ModuleFree.")
-    r.figure("report-diagrams/06-architecture.png","Архитектура CareerEvent","представлены компоненты интерфейса, прикладной логики, PostgreSQL и файловых операций.")
+    r.figure("report-diagrams/06-architecture.png","Архитектура «Профориентационное мероприятие»","представлены компоненты интерфейса, прикладной логики, PostgreSQL и файловых операций.")
     r.figure("report-diagrams/07-uml.png","UML-диаграмма прикладных типов","показаны отношения между контроллером, сервисом, соединением и библиотеками.")
     r.heading(3,"2.3.4 Проектирование аналитической панели",True)
     r.paragraphs("""
@@ -580,14 +609,15 @@ def implementation(r):
 
     TypeScript применяется для обработки форм и типизации объектов [6]. Визуализации строятся средствами Canvas API [7]. Скомпилированный JavaScript, стили и иллюстрации справки встраиваются в бинарный файл. Для сборки исходников используются Node.js, npm и Make. В качестве среды редактирования подходит Visual Studio Code с расширениями Go и TypeScript. Compose используется для воспроизводимого запуска PostgreSQL [8]. Для CSV используется стандартный пакет encoding/csv. На Windows предусмотрен вариант с локальными бинарными файлами PostgreSQL.
     """)
-    r.p("Для выбора среды сопоставлены архитектура клиентской части, интеграция с PostgreSQL и поставка динамических модулей. В исследовании П. Косасиха и М. Энгеля сравниваются показатели Tauri и Electron [9]. Эти системы показывают два способа поставки веб-интерфейса: с собственной средой Chromium и с системным WebView. Сопоставление приведено в таблице " + str(r.tables + 1) + ".")
+    r.p("Для выбора стека настольного интерфейса сопоставлены способ отрисовки, язык приложения и интеграция с динамическими библиотеками. Публикации о настольной поставке веб-приложений [9, 10] описывают два подхода. Electron включает Chromium в пакет приложения. Tauri и Wails используют системный WebView [3, 10].")
     r.table("Сравнение средств разработки настольного интерфейса",["Средство","Язык и модель UI","Применимость к варианту 31"],[
-        ("Electron [10]", "JavaScript/TypeScript, Chromium и Node.js", "Единый движок отображения на разных ОС. Сборка включает среду исполнения. Вызов модулей Go требует отдельной интеграции."),
-        ("Tauri [11]", "Rust и системный WebView", "Использует системный WebView. Сервис и интерфейс взаимодействуют через команды Rust."),
-        ("PySide6 [12]", "Python с виджетами Qt", "Готовые диалоги и табличные виджеты. Для поставки нужен Python/Qt. Модули Go потребовали бы отдельного интерфейса вызова."),
-        ("Wails [3]", "Go и TypeScript в системном WebView", "Доступ к сервису PostgreSQL через функции Go и загрузка SO/DLL через C ABI. Веб-формы и Canvas используют общие исходники на обеих ОС."),
-    ],[2.8,4.45,9.25])
-    r.p("Для редактирования и отладки выбран Visual Studio Code с расширением Go [13]. В редакторе доступны переход к объявлениям и запуск тестов, а сборка проверяется командами Make и npm.")
+        ("Electron [9, 11]", "JavaScript/TypeScript, Chromium и Node.js", "Единый движок на разных ОС. Пакет включает среду исполнения. Для интеграции модулей Go нужен дополнительный интерфейс."),
+        ("Tauri [9, 12]", "Rust и системный WebView", "Интерфейс может использовать TypeScript. Для связи с прикладной логикой Go понадобилась бы интеграция из Rust."),
+        ("Python и Qt [13, 14]", "Python и виджеты Qt", "Модульную интеграцию иллюстрирует приложение PyMoDAQ [13]. Для «Профориентационное мероприятие» понадобились бы поставка Python/Qt и связь с модулями Go."),
+        ("Wails [3, 10]", "Go и TypeScript в системном WebView", "Веб-интерфейс вызывает Go, сервис работает с PostgreSQL через pgx и загружает SO/DLL через C ABI."),
+    ],[3.1,4.4,9.0])
+    r.p("Выбран Wails с Go и TypeScript. Wails связывает формы и графики с сервисом Go, в котором сосредоточены работа с PostgreSQL и загрузка модулей. Один набор веб-форм и графиков используется в Linux и Windows. Интеграция сохраняет прикладной код и C ABI на обеих платформах [3, 4].")
+    r.p("Для редактирования и отладки выбран Visual Studio Code с расширением Go [15]. В редакторе доступны переход к объявлениям и запуск тестов, а сборка проверяется командами Make и npm.")
     r.table("Средства разработки и запуска",["Средство","Назначение"],[
         ("Go 1.23+ и Wails 2.10.2","Сервис, оконное приложение и мост взаимодействия"),
         ("PostgreSQL 17 и pgx 5.7.6","Хранение, аутентификация, транзакции и запросы"),
@@ -600,24 +630,26 @@ def implementation(r):
     r.paragraphs("""
     При запуске открывается компактная форма из двух полей. Окно отдельно сообщает, что логин не найден, пароль неверен, соединение отсутствует или PostgreSQL отклонил подключение. При входе PostgreSQL проверяет учётные данные. Сервис считывает роль и возвращает доступное меню. После входа окно увеличивается. Главное меню размещается по центру верхней части окна на одной строке, независимо от ширины блоков с названием приложения и профилем. При нажатии на «Таблицы» список разрешённых таблиц раскрывается на текущем экране. Страница выбранной таблицы открывается после выбора её названия.
 
-    В разделе «Справочники» объект выбирают из выпадающего списка верхнего меню. Выбранный справочник открывается в основной области окна. В таблицах и справочниках кнопки «Добавить», «Удалить» и «Изменить» расположены слева под счётчиком записей и доступны по правам роли. Для изменения и удаления требуется выбрать строку. Внешние ключи показываются под читаемыми названиями и выбираются из списка. Системный идентификатор формируется PostgreSQL. В форме используются начальные значения полей формата, класса, курса и приоритета. Пользователь может добавить несколько условий по одному или разным столбцам и указать порядок полей сортировки. Для чисел и дат доступны сравнения, для текста — поиск подстроки, для допускающих NULL столбцов — проверка заполненности. Для ссылочного поля можно отфильтровать записи по названию связанного объекта. Перед удалением нужно подтвердить выбранное действие в диалоге.
+    В разделе «Справочники» объект выбирают из выпадающего списка верхнего меню. Выбранный справочник открывается в основной области окна. В таблицах и справочниках кнопки «Добавить», «Удалить» и «Изменить» расположены слева под счётчиком записей и доступны по правам роли. Для изменения и удаления требуется выбрать строку. Внешние ключи показываются под читаемыми названиями и выбираются из списка. Системный идентификатор формируется PostgreSQL. В новой карточке интерфейс заполняет все редактируемые поля. Для внешнего ключа выбирается первая доступная запись справочника. Если подходящих записей нет, интерфейс сообщает об этом в списке. Перед созданием записи с обязательной ссылкой нужно заполнить соответствующий справочник. Для ФИО и названий подставляются образцы, для телефона, электронной почты и ссылок применяются учебные значения. Числовые поля, даты и перечисления получают значения своего типа. У участника по умолчанию выбран 11-й класс, очный формат, нулевой балл и сертификат участника. У мастер-класса установлены текущая локальная дата, очный формат, возраст 15 лет и вместимость 25 человек. При редактировании форма показывает сохранённые значения, в том числе пустые необязательные поля. Пользователь может добавить несколько условий по одному или разным столбцам и указать порядок полей сортировки. Для чисел и дат доступны сравнения, для текста — поиск подстроки, для допускающих NULL столбцов — проверка заполненности. Для ссылочного поля можно отфильтровать записи по названию связанного объекта. Диалог удаления содержит кнопки «Отмена» и «Удалить». При нарушении внешнего ключа PostgreSQL возвращает SQLSTATE 23503, а приложение объясняет, что на запись ссылаются другие строки.
 
-    В разделе «Документы» выбор шаблона заполняет редактор запроса. Допускается изменить SQL или ввести свой запрос. По команде «Выполнить» выводятся столбцы и строки. При пустом ответе интерфейс показывает заголовки результата и сообщение об отсутствии строк. Ошибка синтаксиса или доступа отображается под редактором. Результат сохраняется в CSV с UTF-8 BOM. В разделе таблиц и в справочниках экспорт использует применённые условия и порядок строк для всей выборки.
+    В разделе «Документы» готовые запросы выбираются в списке «Запрос». SQL отображается построчно приглушённым цветом и доступен для чтения. При выборе «Свой запрос» открывается пустое поле с подсказкой «Введите запрос SELECT». По команде «Выполнить» выводятся столбцы и строки. При пустом ответе интерфейс показывает заголовки результата и сообщение об отсутствии строк. Ошибка синтаксиса или доступа отображается под редактором. Результат сохраняется в CSV с UTF-8 BOM. В разделе таблиц и в справочниках экспорт использует применённые условия и порядок строк для всей выборки.
 
-    В аналитике оператор выбирает начало и конец периода. Графики пересчитываются по команде «Применить» или «Обновить» и каждые 15 секунд при открытой странице. PNG сохраняет текущее изображение выбранного графика. Настройки темы, размера текста и плотности таблиц хранятся локально. Актуальный интерфейс и последовательность действий приведены в приложении А.
+    В аналитике оператор выбирает начало и конец периода. Графики пересчитываются по команде «Применить» или «Обновить» и каждые 15 секунд при открытой странице. PNG сохраняет текущее изображение выбранного графика. При экспорте в PDF это изображение помещается на страницу. Настройки темы, размера текста и плотности таблиц хранятся локально. Актуальный интерфейс и последовательность действий приведены в приложении А.
     """)
     r.heading(2,"4.2 Алгоритмы и обработка ошибок")
     r.heading(3,"4.2.1 Авторизация и работа с таблицами")
     r.paragraphs("""
     Учётные пары проверяет PostgreSQL. Системный каталог pg_authid содержит проверочные значения SCRAM-SHA-256. При отказе в проверке пароля сервис вызывает app_auth.login_exists для определения причины. Служебная роль может проверить наличие указанного логина. Пункты меню выбираются по session_role и role_permission.
 
-    Перед CRUD выполняются прикладная проверка разрешения и проверка привилегии PostgreSQL. Имена полей берутся из системного каталога и экранируются. Значения передаются через параметры. Поиск использует подстроку в текстовом представлении каждого столбца, включая доступные подписи внешних ключей. К условиям общего поиска добавляются фильтры по столбцам, объединённые логическим AND. Операторы выбираются из фиксированного набора. Числа и даты сравниваются в типе PostgreSQL, для строк доступны текстовые операции. Список выражений ORDER BY формируется по порядку, указанному в форме. Для ссылочных столбцов используется доступная подпись, а первичный ключ завершает сортировку для устойчивого порядка при подгрузке. Интерфейс запрашивает до 100 строк за один вызов и добавляет следующую порцию при прокрутке к концу списка. Повторный поиск или применение фильтра загружают новый список с начала. UPDATE и DELETE используют полный первичный ключ, включая отдельный идентификатор каждой связующей записи.
+    Перед CRUD выполняются прикладная проверка разрешения и проверка привилегии PostgreSQL. Имена полей берутся из системного каталога и экранируются. Значения передаются через параметры. Поиск использует подстроку в текстовом представлении каждого столбца, включая доступные подписи внешних ключей. К условиям общего поиска добавляются фильтры по столбцам, объединённые логическим AND. Операторы выбираются из фиксированного набора. Числа и даты сравниваются в типе PostgreSQL, для строк доступны текстовые операции. Список выражений ORDER BY формируется по порядку, указанному в форме. Для ссылочных столбцов используется доступная подпись, а первичный ключ завершает сортировку для устойчивого порядка при подгрузке. Интерфейс запрашивает до 100 строк за один вызов и добавляет следующую порцию при прокрутке к концу списка. Повторный поиск или применение фильтра загружают новый список с начала. UPDATE и DELETE используют полный первичный ключ, включая отдельный идентификатор каждой связующей записи. Для добавления и изменения проверяются обязательность, длина, форматы и диапазоны значений. PostgreSQL проверяет уникальность, внешние ключи и ограничения таблицы. При нарушении условия форма показывает сообщение и сохраняет введённые данные для исправления.
+
+    Перед операцией сервис проверяет состояние соединения и при необходимости восстанавливает его под текущей учётной записью. Если соединение прервалось во время записи, оператор получает сообщение и проверяет результат операции.
 
     Новый пароль проверяется по правилам длины и состава. Действующий пароль проверяется новым подключением к PostgreSQL. Именно через это подключение выполняется смена SCRAM-пароля. До подтверждения старого пароля профиль не изменяется. События входа, выхода, записи, ошибочных операций, замены пароля и распределения фиксируются в журнале.
     """)
     r.heading(3,"4.2.2 Экспорт табличных данных")
     r.paragraphs("""
-    При выгрузке из таблицы сервис заново строит запрос с применёнными фильтрами и сортировкой. Предел экспорта составляет 50 000 строк. Если выборка больше, приложение сообщает об ограничении. В конструкторе документов используется результат выполненного запроса.
+    При выгрузке из таблицы сервис заново строит запрос с применёнными фильтрами и сортировкой. Предел экспорта составляет 50 000 строк. Если выборка больше, приложение сообщает об ограничении. В конструкторе документов используется результат выполненного запроса. Ручной SQL выполняется в отдельном соединении под текущей ролью. PostgreSQL проверяет, что введён один SELECT, при объявлении курсора в транзакции READ ONLY. Оператор может использовать читающие выражения WITH. Выгрузка сохраняет строки, возвращённые запросом.
 
     Для CSV записывается маркер UTF-8 BOM и разделитель «точка с запятой». Значения, которые табличный процессор может принять за формулы, экранируются. Системный диалог предлагает имя файла с выбранным расширением.
     """)
@@ -639,7 +671,7 @@ def implementation(r):
         ("Login, ChangePassword","Вход и изменение пароля"),
         ("Meta, ReadTable, Write","Метаданные формы, фильтрация, сортировка, проверка прав и изменение карточек"),
         ("ExportTable, ExportSpreadsheet","Выгрузка отфильтрованной таблицы или результата запроса в CSV"),
-        ("RunReport, RunSQL, ReadOnly","Шаблоны и одиночные запросы в транзакции чтения"),
+        ("RunReport, RunSQL, ReadOnly","Выполнение готовых и одиночных запросов SELECT в транзакции чтения"),
         ("Analytics, ExportChart","Агрегирование показателей и сохранение PNG/PDF"),
         ("Assign, match, augment","Расчёт и запись распределения, поиск увеличивающего пути"),
         ("AttachConsent, Consent","Проверка формата, хранение и извлечение файла"),
@@ -654,7 +686,7 @@ def testing(r):
     r.heading(1,"5 Тестирование программного продукта")
     r.heading(2,"5.1 Стратегия и испытательная среда")
     r.paragraphs("""
-    Для испытаний использована версия CareerEvent из ветки codex/coursework-final [14]. Использованы модульные, интеграционные и сценарные проверки. Модульные проверки охватывают загрузку динамических библиотек, валидацию, защиту экспортируемых ячеек CSV и поиск назначения в ситуации, когда жадный выбор не даёт максимального числа участников. Для интеграционных проверок используется PostgreSQL 17 с отдельной учебной базой. Учебный набор для испытаний содержит 11 участников, 11 мастер-классов и 29 предпочтений.
+    Для испытаний использована версия «Профориентационное мероприятие» из ветки codex/coursework-final [16]. Использованы модульные, интеграционные и сценарные проверки. Модульные проверки охватывают загрузку динамических библиотек, валидацию, защиту экспортируемых ячеек CSV и поиск назначения в ситуации, когда жадный выбор не даёт максимального числа участников. Для интеграционных проверок используется PostgreSQL 17 с отдельной учебной базой. Учебный набор для испытаний содержит 11 участников, 11 мастер-классов и 29 предпочтений.
 
     Сценарии интерфейса выполнены в Chromium через тестовый мост, передававший запросы тому же сервису Go и той же базе. Проверялись состояние форм, сообщения, доступность кнопок, расположение горизонтального меню и контраст элементов тёмной темы. Для текста заголовков, полей, подписей фильтра и таблицы вычислялось отношение яркостей переднего плана и фона. В проверенных сочетаниях оно составило не менее 4,5 к 1. В тестовой среде подтверждены форматы CSV, PNG и PDF. Команда make test собрала пять динамических библиотек Linux и выполнила интеграционные проверки. Для Windows выполнена кросс-сборка исполняемого файла x64 и пяти DLL. В таблицах экспорта библиотек найдены функции ModuleInvoke и ModuleFree.
     """)
@@ -668,10 +700,10 @@ def testing(r):
         ("6","Смена пароля с неверным и действующим паролем","Неверный старый пароль отклонён. После смены прежний пароль не действует."),
     ],[1,6.15,9.35],f"Результаты проверок входа и доступа приведены в таблице {r.tables+1}.")
     r.table("Протокол проверки данных и выходных форм",["№","Действие","Ожидаемый и фактический результат"],[
-        ("7","Создать, найти, обновить и удалить город","Операции выполнены. Отклонены пустое название, неверный формат контактов и даты, NaN и повторное удаление."),
+        ("7","Создать, найти, обновить и удалить город","Операции выполнены. Отклонены пустые значения при создании и изменении, неверные контакты и дата, NaN и повторное удаление. Для дубликата показано сообщение об уникальности."),
         ("8","Найти участников по подписи «Новосибирск»","Найдена одна запись на исходном наборе. Подстрока обработана как параметр."),
         ("9","Запустить шаблоны и ручной запрос","Шесть шаблонов отработали. Запрос без строк сохранил заголовки."),
-        ("10","Ввести опечатку, два оператора или изменяющий WITH","Запрос отклонён на уровне приложения либо PostgreSQL."),
+        ("10","Ввести ошибочный SQL, несколько операторов, изменяющий WITH или SELECT INTO","Запрос отклонён на уровне приложения либо PostgreSQL."),
         ("11","Применить период 01.11–03.11.2026","В расписании три даты. Построено шесть графиков. Обратный период отклонён."),
         ("12","Сохранить результат и график","Подтверждены маркер UTF-8 BOM в CSV и сигнатуры PNG и PDF."),
         ("13","Пересчитать назначения","Получено 11 назначений, 0 пропусков, сумма приоритетов равна 13."),
@@ -683,7 +715,7 @@ def testing(r):
         ("17","Кросс-сборка Windows и загрузка модулей Linux","Собраны EXE и пять DLL x64. Проверены экспорты ModuleInvoke и ModuleFree. Модульные проверки вызвали функции библиотек Linux через C ABI."),
         ("18","Открыть меню «Таблицы» при ширине 920 и 1350 пикселей","Навигация расположена в одну строку по центру окна. Список открывается до перехода. Escape закрывает список."),
         ("19","Проверить тёмную тему и оглавление встроенной справки","Контраст проверенных пар не ниже 4,5 к 1. Пункт оглавления переводит к соответствующему разделу."),
-        ("20","В справочнике городов добавить, изменить и удалить контрольную запись","Изменение и удаление доступны после выбора строки. Отмена сохраняет запись. Подтверждение удаляет её."),
+        ("20","В справочнике городов добавить, изменить и удалить контрольную запись","Изменение и удаление доступны после выбора строки. Отмена сохраняет запись. Город без ссылок удалён. При удалении города участника PostgreSQL вернул 23503, интерфейс показал причину."),
         ("21","Прокрутить справочник из 230 контрольных строк","После первых 100 строк при прокрутке загружены ещё 100 и 30. Последняя запись видна полностью."),
     ],[1,6.15,9.35],f"Проверки интерфейса и комплекта поставки приведены в таблице {r.tables+1}.")
     r.table("Протокол проверки фильтрации и экспорта CSV",["№","Проверка","Ожидаемый и фактический результат"],[
@@ -698,26 +730,31 @@ def testing(r):
         ("28","Добавление занятия и ожидание автообновления","Количество занятий за 01.11–03.11.2026 изменилось с шести до семи. Точные значения доступны при раскрытии графика."),
         ("29","Изменение ширины окна и ошибки загрузки","График перерисован при сужении окна с 1350 до 760 пикселей. При ошибке загрузки показаны сообщение и последний полученный результат."),
     ],[1,6.15,9.35],f"Физическая модель и аналитическая панель проверены по таблице {r.tables+1}.",new_page=True)
+    r.table("Протокол проверки редактора, форм и восстановления соединения",["№","Проверка","Результат"],[
+        ("30","Переключиться между готовым запросом и собственным SQL","Готовый SQL занимает несколько строк и доступен для чтения. При выборе своего запроса поле пустое. Введённый SELECT выполняется."),
+        ("31","Открыть формы добавления для таблиц и справочников","Все редактируемые поля заполнены на учебной базе. Участник сохранён с начальными значениями. Очищенное необязательное поле осталось пустым при редактировании."),
+        ("32","Изменить ссылку согласия на некорректное значение","Изменение отклонено, выдано сообщение о формате ссылки."),
+        ("33","Нажать «Выход» в верхней строке","Приложение возвращается к окну аутентификации. Кнопка доступна также при ширине 680 пикселей."),
+        ("34","Принудительно завершить соединение PostgreSQL","Следующая операция открыла новое соединение и выполнилась без перезапуска приложения."),
+    ],[1,6.15,9.35],f"Результаты проверки редактора, форм и восстановления соединения приведены в таблице {r.tables+1}.",new_page=True)
     r.structural("ЗАКЛЮЧЕНИЕ")
     r.paragraphs("""
-    Разработано настольное приложение CareerEvent для профориентационного мероприятия НГТУ. Спроектированы база данных варианта 31 и ролевая модель. Подготовлен учебный набор для проверки функций приложения. Настроены рабочие профили сотрудников, профиль наблюдателя, права администратора.
+    Разработано настольное приложение «Профориентационное мероприятие» для профориентационного мероприятия НГТУ. Спроектированы база данных варианта 31 и ролевая модель. Подготовлен учебный набор для проверки функций приложения. Настроены рабочие профили сотрудников, профиль наблюдателя, права администратора.
 
     Реализованы справочники, связующие таблицы, поиск по всем столбцам, сочетание фильтров, сортировка по нескольким полям и выгрузка CSV. Интерфейс включает горизонтальное меню выбора таблиц, документы с шаблонами и редактором SQL, шесть графиков, настройки оформления и смену пароля. Для участников предусмотрено хранение сканов согласий. Алгоритм распределения на учебном наборе сохранил назначения для всех 11 участников при сумме приоритетов 13.
 
     Модульные, интеграционные и сценарные проверки подтвердили работу с правами ролей, сохранение данных, получение документов и построение графиков. Для демонстрации предусмотрены сборка Windows x64 и запуск проекта на Arch Linux. Приложение ведёт результаты диктанта и типы сертификатов.
 
-    Отчёт оформлен с учётом ГОСТ 7.32–2017 [15]. Библиографические описания приведены по ГОСТ Р 7.0.100–2018 [16]. Руководство пользователя и листинги включены в приложения А и Б.
+    Отчёт оформлен с учётом ГОСТ 7.32–2017 [17]. Библиографические описания приведены по ГОСТ Р 7.0.100–2018 [18]. Руководство пользователя и листинги включены в приложения А и Б.
     """)
     r.structural("СПИСОК ИСПОЛЬЗОВАННЫХ ИСТОЧНИКОВ")
     for i, source in enumerate(SOURCES, 1):
-        r.p(f"{i}. {source}")
+        r.p(f"{i}. {source}", "Библиографическая запись")
 
 
 def appendices(r):
     r.structural("ПРИЛОЖЕНИЕ А")
-    title = r.doc.add_paragraph("Руководство пользователя", "Heading 2")
-    title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    title.paragraph_format.first_line_indent = Cm(0)
+    r.p("Руководство пользователя", "Название приложения")
     r.heading(3,"А.1 Подготовка и запуск")
     r.paragraphs("""
     На Windows распакуйте комплект в папку, доступную для записи. Для работы интерфейса требуется Microsoft Edge WebView2 Runtime. Если преподаватель использует Docker Desktop, запустите его и откройте Launch-CareerEvent.cmd. Для автономного запуска поместите папку pgsql из официального архива PostgreSQL 17 Windows x64 Binaries рядом с CareerEvent.exe. Затем откройте тот же файл запуска. Скрипт подготовит локальную базу, при первом запуске предложит задать пароль manager_user, после чего запустит программу.
@@ -738,18 +775,19 @@ def appendices(r):
     r.p("Откройте панель «Фильтры и сортировка». Нажмите «Добавить условие», выберите столбец, условие и значение. Для диапазона дат добавьте два условия по одному столбцу. В разделе сортировки добавьте столбцы в порядке их применения и задайте направление каждого. Нажмите «Применить». Чтобы убрать условия и сортировку, нажмите «Сбросить». Кнопка CSV сохраняет отфильтрованную выборку целиком с применённым порядком строк.")
     r.figure("manual/14_query_panel.png","Панель фильтрации и сортировки","показана панель условий фильтрации и порядка сортировки.",True)
     r.p("Слева под счётчиком «Записей» находятся кнопки «Добавить», «Удалить» и «Изменить». Чтобы добавить запись, нажмите «Добавить» и заполните обязательные поля со звёздочкой. В карточке участника выберите город и учебное заведение, укажите контакты, формат и ссылку на согласие. Для изменения выберите строку и нажмите «Изменить». Внесите правки и нажмите «Сохранить». В сохранённой карточке кнопки «Прикрепить скан» и «Сохранить скан» открывают выбор файла.")
+    r.p("Форма добавления открывается с начальными значениями, включая поля с выбором из справочников. Проверьте каждое значение перед сохранением. Для реального участника замените учебные ФИО, контакты и ссылку на согласие фактическими данными. Необязательное поле можно очистить.")
     r.figure("manual/04_form.png","Форма нового участника","показаны обязательные поля и начальные значения.",True)
-    r.p("Для удаления выберите строку таблицы, нажмите «Удалить» под счётчиком и подтвердите действие в диалоге. Если запись используется в других таблицах без каскадного удаления, PostgreSQL запретит операцию.")
+    r.p("Для удаления выберите строку таблицы, нажмите «Удалить» под счётчиком и подтвердите действие в диалоге. Если на запись ссылаются другие строки и внешний ключ запрещает удаление, появится сообщение «Нельзя удалить запись: на неё ссылаются другие записи».")
     r.figure("manual/10_delete.png","Подтверждение удаления","показан диалог подтверждения для записи справочника.",True)
     r.heading(3,"А.4 Документы и аналитика",True)
-    r.p("В меню «Документы» выберите «Расписание мастер-классов». Таблица результата появится под редактором. Для ручного запроса откройте «Конструктор SQL», например SELECT name, event_date FROM master_class ORDER BY event_date, и нажмите «Выполнить». Кнопка CSV сохраняет текущую таблицу результата. При импорте CSV в Excel при необходимости укажите UTF-8 и разделитель «точка с запятой».")
+    r.p("В меню «Документы» выберите «Расписание мастер-классов». Таблица результата появится под редактором. Текст готового запроса разбит на строки. Чтобы ввести свой SQL, выберите «Свой запрос»: поле очистится. Например, введите SELECT name, event_date FROM master_class ORDER BY event_date и нажмите «Выполнить». Кнопка CSV сохраняет текущую таблицу результата. При импорте CSV в Excel при необходимости укажите UTF-8 и разделитель «точка с запятой».")
     r.figure("manual/05_documents.png","Расписание на экране документов","показаны выбранный шаблон, SQL и результат.",True)
     r.p("Откройте «Аналитика». Задайте начальную и конечную даты, нажмите «Применить». Для исходных данных удобно выбрать период с 01.11.2026 по 03.11.2026. Раскройте «Данные графика», чтобы посмотреть точные значения. Для сохранения используйте кнопку PNG или PDF у выбранного графика. «Обновить» перечитывает данные, «Сбросить» возвращает весь диапазон дат.")
     r.figure("manual/06_analytics.png","Аналитическая панель с фильтром","показаны границы периода и построенные диаграммы.",True)
     r.figure("manual/19_schedule_detail.png","Точные значения на графике расписания","показана таблица дат и количества мастер-классов.",True)
     r.figure("manual/16_dark_analytics.png","Аналитика в тёмной теме","показано оформление графиков, фильтра периода и показателей в тёмном режиме.",True)
     r.heading(3,"А.5 Настройки, пароль и распределение",True)
-    r.p("В меню «Разное» откройте «Настройки», задайте размер текста, тему и плотность таблиц, нажмите «Применить». Для смены пароля выберите соответствующий пункт, введите старый пароль и дважды новый, затем нажмите «Изменить пароль». Для смены пользователя выберите «Выход».")
+    r.p("В меню «Разное» откройте «Настройки», задайте размер текста, тему и плотность таблиц, нажмите «Применить». Для смены пароля выберите соответствующий пункт, введите старый пароль и дважды новый, затем нажмите «Изменить пароль». Для смены пользователя нажмите «Выход» в правом верхнем углу слева от имени пользователя.")
     r.figure("manual/15_dark_settings.png","Настройки интерфейса в тёмной теме","показаны три сохраняемых параметра.",True)
     r.figure("manual/12_password.png","Форма смены пароля","показаны поля действующего и нового паролей.",True)
     r.p("Руководитель выбирает «Распределение участников» в верхнем меню «Таблицы», нажимает «Пересчитать назначения» и подтверждает пересчёт. После завершения видны число назначений, число участников без назначения и сумма приоритетов. Выгрузку результата можно открыть шаблоном «Назначения на мастер-классы».")
@@ -768,9 +806,7 @@ def appendices(r):
         "Проверьте права и синтаксис при ошибке SQL. Для широкого запроса используйте условия WHERE и LIMIT. При пустом результате проверьте даты и параметры.",
     ])
     r.structural("ПРИЛОЖЕНИЕ Б")
-    p = r.doc.add_paragraph("Листинг основных элементов программы", "Heading 2")
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p.paragraph_format.first_line_indent = Cm(0)
+    r.p("Листинг основных элементов программы", "Название приложения")
     r.p("Приведены фрагменты исходного кода окончательной сборки. Перед каждым фрагментом указан файл проекта.")
     for label, filename, start, stop in [
         ("Б.1 Диагностика ошибок входа","internal/service/service.go","func diagnoseLogin(","func (s *Service) Login("),

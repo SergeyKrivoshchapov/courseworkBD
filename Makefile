@@ -62,10 +62,10 @@ db:
 password:
 	$(COMPOSE) exec postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -c "SET password_encryption = 'scram-sha-256'" -c '\password $(ACCOUNT)'
 
-run:
+run: build
 	@set -a; if [ -f .env ]; then . ./.env; fi; set +a; ./desktop/career-event
 
-start: check deps build db
+start: check deps db
 	@if [ "$$($(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -Atc "SELECT rolpassword IS NULL FROM pg_authid WHERE rolname='manager_user'")" = t ]; then $(MAKE) password ACCOUNT=manager_user; fi
 	$(MAKE) run
 

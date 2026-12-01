@@ -73,7 +73,6 @@ let displayedQuery: TableQuery | null = null;
 const tableBatchSize = 100;
 let timer: number | undefined;
 let stopObservingCharts: (() => void) | undefined;
-let reportSQL = "SELECT 1 AS проверка";
 let size = Math.max(
   12,
   Math.min(20, Number(localStorage.getItem("career-font")) || 14),
@@ -115,7 +114,7 @@ function layout() {
     `<button class="nav-btn ${active ? "active" : ""}" ${action}>${esc(caption)}</button>`;
   let nav = "";
   for (const top of roots) {
-    const children = menu.filter((m) => m.parent === top.id);
+    const children = menu.filter((m) => m.parent === top.id && m.handler !== "logout");
     if (!children.length && !top.handler) continue;
     if ([1, 2, 3, 4, 5].includes(top.id)) {
       const active = screen.item?.parent === top.id;
@@ -134,9 +133,10 @@ function layout() {
   const accountRole = roleNames[user.role] || user.role;
   root.innerHTML = `<div class="app-layout">
     <header class="app-header">
-      <div class="brand"><div class="brand-icon">CE</div><span class="brand-text">CareerEvent</span></div>
+      <div class="brand"><div class="brand-icon">ПМ</div><span class="brand-text">Профориентационные мероприятия</span></div>
       <nav class="main-nav" aria-label="Главное меню">${nav}</nav>
       <div class="header-account" title="${esc(user.username)} · ${esc(accountRole)}">
+        <button type="button" class="nav-btn" id="header-logout">Выход</button>
         <span class="account-initials" aria-hidden="true">${esc(user.username.slice(0, 2).toUpperCase())}</span>
         <span class="account-label"><b>${esc(user.username)}</b><small>${esc(accountRole)}</small></span>
       </div>
@@ -145,6 +145,7 @@ function layout() {
       <div class="page fade" id="work"></div>
     </main>
   </div>`;
+  root.querySelector<HTMLButtonElement>("#header-logout")!.onclick = () => navigate({ kind: "logout" });
   const dropdowns = Array.from(
     root.querySelectorAll<HTMLDetailsElement>(".nav-dropdown"),
   );
@@ -182,7 +183,7 @@ function layout() {
 }
 function renderLogin() {
   root.innerHTML = `<main class="login"><form class="auth-form" id="login-form" novalidate>
- <div class="login-brand"><div class="brand-icon">CE</div><span>CareerEvent<small>Профориентация НГТУ</small></span></div>
+ <div class="login-brand"><div class="brand-icon">ПМ</div><span>Профориентационные мероприятия<small>НГТУ</small></span></div>
  <h1>Вход в систему</h1>
  <div class="form-item"><label for="username">Логин</label><input class="field" id="username" autocomplete="username" required></div>
  <div class="form-item"><label for="password">Пароль</label><input class="field" type="password" id="password" autocomplete="current-password" required></div>
@@ -439,11 +440,7 @@ function recordKey(tableMeta: Meta, row: Row | null): Row {
 async function deleteRecord(item: Menu, tableMeta: Meta, row: Row, data: HTMLElement) {
   data.inert = true;
   try {
-    if (!(await confirmDelete(
-      "Удалить запись?",
-      "Связанные записи обрабатываются по правилам базы данных.",
-      "Удалить",
-    ))) return;
+    if (!(await confirmAction("Удалить запись?", "Удалить"))) return;
     await api<void>("Write", item.entity, "delete", {}, recordKey(tableMeta, row));
     toast("Запись удалена");
     if (data.isConnected) await refreshTable();
@@ -538,10 +535,10 @@ async function assignment() {
   };
   button.onclick = async () => {
     if (
-      !(await confirmDelete(
+      !(await confirmAction(
         "Пересчитать назначения?",
-        "Расчёт заменит текущее распределение.",
         "Пересчитать",
+        "Расчёт заменит текущее распределение.",
       ))
     )
       return;
@@ -566,22 +563,54 @@ async function assignment() {
     status.textContent = errView(e);
   }
 }
-function defaults(name: string): string {
-  if (name === "school_grade") return "11";
-  if (name === "priority") return "3";
-  if (name === "event_format" || name === "participation_format")
-    return "offline";
-  if (name === "target_age") return "15";
-  if (name === "max_participants") return "25";
-  if (name === "course_number") return "3";
-  if (name === "certificate_type") return "participant";
-  if (name === "event_date") return new Date().toISOString().slice(0, 10);
-  return "";
+const newRecordNames: Record<string, string> = {
+  city: "Новый город",
+  educational_institution: "Новое учебное заведение",
+  position: "Новая должность",
+  structural_unit: "Новое подразделение",
+  specialty: "Новая специальность",
+  faculty: "Новый факультет",
+  master_class: "Новый мастер-класс",
+};
+
+function recordDefaults(entity: string): Row {
+  const number = crypto.getRandomValues(new Uint32Array(1))[0] % 10_000_000;
+  const suffix = String(number).padStart(7, "0");
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return {
+    name: entity === "study_group" ? `Т-${suffix}` : `${newRecordNames[entity] ?? "Новая запись"} ${suffix}`,
+    organization_type: "ВУЗ",
+    organization_name: `Новая организация ${suffix}`,
+    room_number: 9000 + number % 1000,
+    last_name: "Иванов",
+    first_name: "Иван",
+    middle_name: "Иванович",
+    school_grade: "11",
+    email: `participant-${suffix}@example.invalid`,
+    phone: `+7000${suffix}`,
+    participation_format: "offline",
+    consent_url: "https://example.invalid/consent.pdf",
+    dictation_score: 0,
+    prize_name: "Без приза",
+    certificate_type: "participant",
+    description: "Описание мастер-класса",
+    target_age: 15,
+    max_participants: 25,
+    event_date: `${now.getFullYear()}-${month}-${day}`,
+    event_format: "offline",
+    stream_url: "https://example.invalid/stream",
+    academic_title: "Преподаватель",
+    course_number: 3,
+    priority: 3,
+  };
 }
-function confirmDelete(title: string, description: string, label: string) {
+
+function confirmAction(title: string, label: string, description?: string) {
   const dialog = document.createElement("dialog");
   dialog.className = "confirm-window";
-  dialog.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(description)}</p><div class="modal-actions"><button class="button" value="cancel" autofocus>Отмена</button><button class="button danger" value="confirm">${esc(label)}</button></div></form>`;
+  dialog.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${description ? `<p>${esc(description)}</p>` : ""}<div class="modal-actions"><button class="button" value="cancel" autofocus>Отмена</button><button class="button danger" value="confirm">${esc(label)}</button></div></form>`;
   document.body.append(dialog);
   dialog.showModal();
   return new Promise<boolean>((resolve) =>
@@ -604,16 +633,21 @@ function editDialog(row: Row | null, isNew: boolean) {
   const cols = tableMeta.columns.filter(
     (c) => !(c.identity || (c.primary && !isNew)),
   );
+  const preset: Row = isNew ? recordDefaults(m.entity) : {};
   const fields = cols
     .map((c) => {
-      const val = String(row?.[c.name] ?? (isNew ? defaults(c.name) : ""));
-      let control: string;
       const options = tableMeta.options[c.name];
+      const initial = String(preset[c.name] ?? "");
+      const val = isNew
+        ? options ? options.find((o) => o.value === initial)?.value ?? options[0]?.value ?? "" : initial
+        : String(row?.[c.name] ?? "");
+      const emptyChoice = options?.length === 0 ? "Нет доступных записей" : c.nullable ? "—" : "Выберите…";
+      let control: string;
       const attrs = `class="field" id="record-${esc(c.name)}" name="${esc(c.name)}" ${!c.nullable && !c.default ? "required" : ""}`;
       const maxlength = c.maxLength > 0 ? `maxlength="${c.maxLength}"` : "";
       if (options) {
-        control = `<select ${attrs}><option value="">${c.nullable ? "—" : "Выберите…"}</option>${options.map((o) => `<option value="${esc(o.value)}" ${o.value === val ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
-      } else if (c.name === "description" || c.name === "consent_url") {
+        control = `<select ${attrs}><option value="">${emptyChoice}</option>${options.map((o) => `<option value="${esc(o.value)}" ${o.value === val ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
+      } else if (c.name === "description") {
         control = `<textarea rows="2" ${attrs} ${maxlength}>${esc(val)}</textarea>`;
       } else {
         const decimal = /^(numeric|real|double precision)/.test(c.type);
@@ -622,10 +656,15 @@ function editDialog(row: Row | null, isNew: boolean) {
             ? "date"
             : c.name === "email"
               ? "email"
-              : /^(smallint|integer|bigint)/.test(c.type) || decimal
-                ? "number"
-                : "text";
-        control = `<input type="${type}" ${attrs} ${decimal ? 'step="any"' : ""} ${maxlength} value="${esc(val)}">`;
+              : c.name === "consent_url" || c.name === "stream_url"
+                ? "url"
+                : /^(smallint|integer|bigint)/.test(c.type) || decimal
+                  ? "number"
+                  : "text";
+        const range = c.name === "priority" ? 'min="1" max="5"'
+          : ["target_age", "max_participants", "course_number"].includes(c.name) ? 'min="1"'
+          : c.name === "dictation_score" ? 'min="0"' : "";
+        control = `<input type="${type}" ${attrs} ${decimal ? 'step="any"' : ""} ${range} ${maxlength} value="${esc(val)}">`;
       }
       return `<div class="form-item"><label for="record-${esc(c.name)}">${esc(fieldNames[c.name] || c.name)}${!c.nullable ? " *" : ""}</label>${control}</div>`;
     })
@@ -639,6 +678,15 @@ function editDialog(row: Row | null, isNew: boolean) {
     .forEach((b) => (b.onclick = () => modal.close()));
   const output = modal.querySelector(".form-error")!;
   const form = modal.querySelector("form")!;
+  const formatField = form.querySelector<HTMLSelectElement>("#record-event_format");
+  const streamField = form.querySelector<HTMLInputElement>("#record-stream_url");
+  if (formatField && streamField) {
+    const updateStreamRequirement = () => {
+      streamField.required = formatField.value === "online";
+    };
+    formatField.addEventListener("change", updateStreamRequirement);
+    updateStreamRequirement();
+  }
   const key = recordKey(tableMeta, row);
   const submit = async (action: string, val: Row) => {
     if (form.dataset.busy) return;
@@ -690,7 +738,7 @@ async function docScreen() {
   const reports = user!.menu.filter((item) => item.handler === "report");
   work.innerHTML =
     header("Документы") +
-    `<div class="card card-pad"><div class="toolbar"><div class="row"><label for="report-list">Шаблон</label><select class="field" id="report-list"><option value="">Свой запрос</option>${reports.map((m) => `<option value="${esc(m.entity)}">${esc(m.caption)}</option>`).join("")}</select></div><button class="button primary" id="report-btn">Выполнить</button></div><label for="query-text">SQL-запрос</label><textarea class="sql-box" id="query-text" spellcheck="false">${esc(reportSQL)}</textarea><div class="row spaced">${exportButtons(true)}<span class="muted" id="report-status" role="status"></span></div></div><div class="spaced" id="report-results"></div>`;
+    `<div class="card card-pad"><div class="toolbar"><div class="row"><label for="report-list">Запрос</label><select class="field" id="report-list"><option value="">Свой запрос</option>${reports.map((m) => `<option value="${esc(m.entity)}">${esc(m.caption)}</option>`).join("")}</select></div><button class="button primary" id="report-btn">Выполнить</button></div><label for="query-text">SQL-запрос</label><textarea class="sql-box" id="query-text" rows="10" wrap="off" spellcheck="false" placeholder="Введите запрос SELECT"></textarea><div class="row spaced">${exportButtons(true)}<span class="muted" id="report-status" role="status"></span></div></div><div class="spaced" id="report-results"></div>`;
   const select = work.querySelector<HTMLSelectElement>("#report-list")!;
   const query = work.querySelector<HTMLTextAreaElement>("#query-text")!;
   const status = work.querySelector("#report-status")!;
@@ -699,37 +747,47 @@ async function docScreen() {
   const downloads = exportControls(work);
   let data: Result | null = null;
   let template = "";
-  let templateSQL = "";
+  let templateReady = false;
   const selectTemplate = async () => {
     template = select.value;
+    templateReady = false;
+    query.value = "";
+    query.readOnly = Boolean(template);
     button.disabled = select.disabled = true;
     downloads.forEach((button) => (button.disabled = true));
     data = null;
     output.innerHTML = "";
     try {
-      templateSQL = template ? await api<string>("ReportSQL", template) : "";
-      query.value = templateSQL || reportSQL;
+      if (template) {
+        query.value = await api<string>("ReportSQL", template);
+        templateReady = true;
+      }
       status.textContent = "";
       return true;
     } catch (e) {
       status.textContent = errView(e);
       return false;
     } finally {
-      button.disabled = select.disabled = false;
+      select.disabled = false;
+      button.disabled = Boolean(template) && !templateReady;
     }
   };
   select.onchange = () => void selectTemplate();
   const execute = async () => {
+    if (!template && !query.value.trim()) {
+      status.textContent = "Введите запрос SELECT.";
+      query.focus();
+      return;
+    }
     button.disabled = select.disabled = true;
     downloads.forEach((button) => (button.disabled = true));
     status.textContent = "Выполняется…";
     output.innerHTML = "";
     data = null;
     try {
-      data =
-        template && query.value === templateSQL
-          ? await api<Result>("RunReport", template)
-          : await api<Result>("RunSQL", (reportSQL = query.value));
+      data = template
+        ? await api<Result>("RunReport", template)
+        : await api<Result>("RunSQL", query.value);
       status.textContent = `Строк: ${data.rows.length}`;
       output.innerHTML = renderDataTable(data);
       downloads.forEach((button) => (button.disabled = !data?.columns.length));
@@ -953,12 +1011,12 @@ function help() {
     ],
     [
       "Редактирование",
-      "Кнопки «Добавить», «Удалить» и «Изменить» находятся под счётчиком записей. Чтобы изменить или удалить запись, сначала выберите строку. Подтвердите удаление в открывшемся диалоге.",
+      "Кнопки «Добавить», «Удалить» и «Изменить» находятся под счётчиком записей. Чтобы изменить или удалить запись, сначала выберите строку. В новой записи поля заполняются начальными значениями. Проверьте и при необходимости замените их. Подтвердите удаление в открывшемся диалоге.",
       "04_form",
     ],
     [
       "Документы",
-      "Откройте нужный шаблон через меню «Документы» или выберите «Конструктор SQL» и введите SELECT либо WITH. После выполнения сохраните результат кнопкой CSV.",
+      "Выберите готовый запрос в меню «Документы» или в списке «Запрос». Его текст доступен для чтения. Для ручного ввода выберите «Свой запрос» и введите один SELECT. Допускается WITH, завершающийся SELECT. После выполнения сохраните результат кнопкой CSV.",
       "05_documents",
     ],
     [
@@ -968,7 +1026,7 @@ function help() {
     ],
     [
       "Подтверждение удаления",
-      "Проверьте, что выбрали нужную запись. Кнопка «Отмена» закрывает подтверждение без изменений.",
+      "Проверьте, что выбрали нужную запись. Кнопка «Отмена» закрывает подтверждение без изменений. Если PostgreSQL запрещает удаление из-за ссылок на запись, приложение сообщит о причине.",
       "10_delete",
     ],
     [
@@ -994,7 +1052,7 @@ function help() {
 function about() {
   el("#work")!.innerHTML =
     header("О программе") +
-    `<div class="card card-pad about"><div class="brand-icon">CE</div><h2>CareerEvent</h2><p>Версия 2.0 · 2026</p><p>Информационная система профориентационного мероприятия для НГТУ, вариант 31.</p><p><b>Технологии:</b> Go, cgo, динамические библиотеки, TypeScript, Wails, PostgreSQL, HTML Canvas.</p><p><b>Модули:</b> tables, references, documents, analytics, utilities.</p></div>`;
+    `<div class="card card-pad about"><div class="brand-icon">ПМ</div><h2>Профориентационные мероприятия</h2><p>Версия 2.0 · 2026</p><p>Информационная система профориентационного мероприятия для НГТУ, вариант 31.</p><p><b>Технологии:</b> Go, cgo, динамические библиотеки, TypeScript, Wails, PostgreSQL, HTML Canvas.</p><p><b>Модули:</b> tables, references, documents, analytics, utilities.</p></div>`;
 }
 async function logout() {
   await api<void>("Logout");

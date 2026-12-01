@@ -162,7 +162,7 @@ func (a *DesktopApp) ExportChart(name, dataURL, kind string) (bool, error) {
 }
 func main() {
 	app := NewDesktopApp()
-	if e := wails.Run(&options.App{Title: "CareerEvent • Профориентационное мероприятие", Width: 460, Height: 550, MinWidth: 420, MinHeight: 460, AssetServer: &assetserver.Options{Assets: frontend}, OnStartup: app.startup, Bind: []interface{}{app}}); e != nil {
+	if e := wails.Run(&options.App{Title: "Профориентационные мероприятия", Width: 460, Height: 550, MinWidth: 420, MinHeight: 460, AssetServer: &assetserver.Options{Assets: frontend}, OnStartup: app.startup, Bind: []interface{}{app}}); e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
 	}

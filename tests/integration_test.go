@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"careerapp/internal/db"
 	"careerapp/internal/service"
 	"fmt"
 	"os"
@@ -51,6 +52,33 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		_, err = login("manager_user", pass)
 		must(t, err)
 	})
+	t.Run("restore_connection_after_backend_termination", func(t *testing.T) {
+		other, err := db.Open("127.0.0.1", port, "career_event_db", "manager_user", pass, "disable")
+		must(t, err)
+		defer other.Close()
+		sessionPID := func() any {
+			row, err := other.Query(`SELECT pid FROM pg_stat_activity
+				WHERE usename = current_user AND pid <> pg_backend_pid()
+				  AND query LIKE 'SELECT m.id,COALESCE(m.parent_id%'
+				ORDER BY backend_start DESC LIMIT 1`)
+			must(t, err)
+			if len(row.Rows) != 1 {
+				t.Fatal("could not find the menu session")
+			}
+			return row.Rows[0]["pid"]
+		}
+		pid := sessionPID()
+		stopped, err := other.Query("SELECT pg_terminate_backend($1::integer, 2000) AS stopped", pid)
+		must(t, err)
+		if stopped.Rows[0]["stopped"] != "t" {
+			t.Fatal("test session was not terminated")
+		}
+		_, err = s.Menu()
+		must(t, err)
+		if sessionPID() == pid {
+			t.Fatal("expected a new PostgreSQL session")
+		}
+	})
 	t.Run("02_references_and_search", func(t *testing.T) {
 		label := fmt.Sprintf("ТЕСТ %x", time.Now().UnixNano())
 		must(t, s.Write("city", "create", map[string]any{"name": label}, nil))
@@ -68,6 +96,15 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		if len(found.Rows) == 0 {
 			t.Fatal("foreign key label was not found")
 		}
+		city, err := s.Read("city", "Новосибирск", "", false, 1, 0)
+		must(t, err)
+		if len(city.Rows) != 1 {
+			t.Fatal("missing city referenced by the participant fixture")
+		}
+		err = s.Write("city", "delete", nil, map[string]any{"id": city.Rows[0]["id"]})
+		if err == nil || err.Error() != "Нельзя удалить запись: на неё ссылаются другие записи." {
+			t.Fatalf("unexpected error deleting a referenced city: %v", err)
+		}
 		injected, err := s.Read("participant", "' OR 1=1 --", "", false, 10, 0)
 		must(t, err)
 		if injected.Total != 0 {
@@ -78,6 +115,29 @@ func TestPostgreSQLScenarios(t *testing.T) {
 			reject(t, s.Write("participant", "update", payload, map[string]any{"id": "1"}))
 		}
 		reject(t, s.Write("master_class", "update", map[string]any{"event_date": "2026-02-30"}, map[string]any{"id": "1"}))
+	})
+	t.Run("record_validation_on_create_and_update", func(t *testing.T) {
+		name := fmt.Sprintf("QA %x", time.Now().UnixNano())
+		must(t, s.Write("city", "create", map[string]any{"name": name}, nil))
+		t.Cleanup(func() {
+			rows, err := s.Read("city", name, "", false, 1, 0)
+			if err == nil && len(rows.Rows) == 1 {
+				err = s.Write("city", "delete", nil, map[string]any{"id": rows.Rows[0]["id"]})
+			}
+			if err != nil {
+				t.Errorf("remove validation fixture: %v", err)
+			}
+		})
+		err := s.Write("city", "create", map[string]any{"name": name}, nil)
+		if err == nil || !strings.Contains(err.Error(), "уже существует") {
+			t.Fatalf("expected a readable duplicate error, got %v", err)
+		}
+		reject(t, s.Write("city", "create", map[string]any{"name": ""}, nil))
+		reject(t, s.Write("city", "update", map[string]any{"name": " "}, map[string]any{"id": "1"}))
+		err = s.Write("participant", "update", map[string]any{"consent_url": "not-a-link"}, map[string]any{"id": "1"})
+		if err == nil || !strings.Contains(err.Error(), "укажите ссылку") {
+			t.Fatalf("expected a readable URL error, got %v", err)
+		}
 	})
 	t.Run("table_filter_sort_and_export", func(t *testing.T) {
 		filters := []service.TableFilter{
@@ -136,7 +196,10 @@ func TestPostgreSQLScenarios(t *testing.T) {
 			must(t, err)
 		}
 		for _, q := range []string{"DELETE FROM public.city", "SELCT 1", "SELECT 1; SELECT 2",
-			"WITH written AS (DELETE FROM public.city RETURNING id) SELECT * FROM written"} {
+			"SELECT 1 INTO TEMP TABLE test_readonly", "SELECT id FROM public.city FOR UPDATE",
+			"WITH selected AS (SELECT 1) UPDATE public.city SET name = name WHERE false",
+			"WITH written AS (DELETE FROM public.city WHERE false RETURNING id) SELECT * FROM written",
+			"SELECT * FROM generate_series(1, 5001)"} {
 			_, err := s.RunSQL(q)
 			reject(t, err)
 		}
@@ -149,6 +212,11 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		must(t, err)
 		if len(r.Rows) != 1 || r.Rows[0]["n_2"] != "semi;colon" {
 			t.Fatalf("query result: %#v", r)
+		}
+		r, err = s.RunSQL("WITH sample AS (SELECT 42 AS n) SELECT n FROM sample;")
+		must(t, err)
+		if len(r.Rows) != 1 || r.Rows[0]["n"] != "42" {
+			t.Fatalf("read-only CTE: %#v", r)
 		}
 	})
 	t.Run("04_analytics_and_assignment", func(t *testing.T) {

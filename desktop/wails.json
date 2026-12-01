@@ -1,6 +1,6 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "CareerEvent",
+  "name": "Профориентационные мероприятия",
   "outputfilename": "CareerEvent",
   "frontend:dir": "frontend",
   "frontend:install": "npm install",
