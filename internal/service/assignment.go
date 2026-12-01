@@ -67,8 +67,6 @@ func (g assignmentGraph) augment(source, sink int) bool {
 	return true
 }
 
-// Min-cost maximum flow: each augment adds one participant, and reverse edges
-// let a prior assignment move when that gives a larger or better matching.
 func match(participants, workshops db.Result, choices []preference) []preference {
 	personNode := make(map[string]int, len(participants.Rows))
 	classNode := make(map[string]int, len(workshops.Rows))

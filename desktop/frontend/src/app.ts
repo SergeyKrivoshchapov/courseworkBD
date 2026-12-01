@@ -20,7 +20,6 @@ const roleNames: Record<string, string> = {
   teacher: "Преподаватель",
   reader: "Наблюдатель",
   administrator: "Администратор",
-  registered: "Новая учётная запись",
 };
 const fieldNames: Record<string, string> = {
   id: "ID",
@@ -78,7 +77,7 @@ let size = Math.max(
   Math.min(20, Number(localStorage.getItem("career-font")) || 14),
 );
 function esc(s: unknown) {
-  return String(s ?? "—")
+  return String(s ?? "–")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -133,7 +132,7 @@ function layout() {
   const accountRole = roleNames[user.role] || user.role;
   root.innerHTML = `<div class="app-layout">
     <header class="app-header">
-      <div class="brand"><div class="brand-icon">ПМ</div><span class="brand-text">Профориентационные мероприятия</span></div>
+      <div class="brand"><img class="brand-icon" src="./logo.png" alt=""><span class="brand-text">Профориентационные мероприятия</span></div>
       <nav class="main-nav" aria-label="Главное меню">${nav}</nav>
       <div class="header-account" title="${esc(user.username)} · ${esc(accountRole)}">
         <button type="button" class="nav-btn" id="header-logout">Выход</button>
@@ -183,18 +182,21 @@ function layout() {
 }
 function renderLogin() {
   root.innerHTML = `<main class="login"><form class="auth-form" id="login-form" novalidate>
- <div class="login-brand"><div class="brand-icon">ПМ</div><span>Профориентационные мероприятия<small>НГТУ</small></span></div>
+ <div class="login-brand"><img class="brand-icon" src="./logo.png" alt=""><span>Профориентационные мероприятия<small>НГТУ</small></span></div>
  <h1>Вход в систему</h1>
  <div class="form-item"><label for="username">Логин</label><input class="field" id="username" autocomplete="username" required></div>
  <div class="form-item"><label for="password">Пароль</label><input class="field" type="password" id="password" autocomplete="current-password" required></div>
  <div id="auth-error" role="status"></div>
  <button class="button primary login-button" type="submit">Войти</button>
+ <button class="button login-button" id="open-registration" type="button">Зарегистрироваться</button>
  </form></main>`;
   const form = root.querySelector<HTMLFormElement>("#login-form")!;
+  const register = form.querySelector<HTMLButtonElement>("#open-registration")!;
+  register.onclick = showRegistration;
   form.addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const b = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
-    b.disabled = true;
+    b.disabled = register.disabled = true;
     const username = input("#username")!.value.trim(),
       password = input("#password")!.value;
     try {
@@ -206,9 +208,101 @@ function renderLogin() {
       form.querySelector("#auth-error")!.innerHTML =
         `<div class="err">${esc(errView(e))}</div>`;
     } finally {
-      b.disabled = false;
+      b.disabled = register.disabled = false;
     }
   });
+}
+function showRegistration() {
+  const [loginSeed] = crypto.getRandomValues(new Uint32Array(1));
+  const dialog = document.createElement("dialog");
+  dialog.className = "record-window registration-window";
+  dialog.setAttribute("aria-labelledby", "registration-title");
+  dialog.innerHTML = `<div class="modal-head"><h2 id="registration-title">Регистрация</h2><button class="close" type="button" aria-label="Закрыть">×</button></div>
+  <form class="auth-form">
+    <div class="form-item"><label for="register-username">Логин</label><input class="field" id="register-username" value="user_${loginSeed.toString(16)}" autocomplete="username" minlength="3" maxlength="31" pattern="[a-z][a-z0-9_]{2,30}" required></div>
+    <div class="form-item"><label for="register-password">Пароль</label><input class="field" type="password" id="register-password" autocomplete="new-password" minlength="10" maxlength="128" required></div>
+    <label class="row"><input type="checkbox" id="show-registration-password"> Показать пароль</label>
+    <div class="form-item"><label for="registration-role">Роль</label><select class="field" id="registration-role">${Object.entries(roleNames).map(([role, caption]) => `<option value="${esc(role)}" ${role === "volunteer" ? "selected" : ""}>${esc(caption)}</option>`).join("")}</select></div>
+    <div>
+      <p class="muted" id="approval-hint"></p>
+      <div class="form-item"><label for="approver">Подтверждающий сотрудник</label><input class="field" id="approver" value="manager_user" autocomplete="off" required></div>
+      <div class="form-item"><label for="approval-password">Пароль подтверждающего сотрудника</label><input class="field" type="password" id="approval-password" autocomplete="off" required></div>
+    </div>
+    <div class="form-error" role="status"></div>
+    <div class="modal-actions"><button class="button" type="button" id="cancel-registration">Отмена</button><button class="button primary" type="submit">Зарегистрироваться</button></div>
+  </form>`;
+  document.body.append(dialog);
+  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  const form = dialog.querySelector<HTMLFormElement>("form")!;
+  const login = dialog.querySelector<HTMLInputElement>("#register-username")!;
+  const password = dialog.querySelector<HTMLInputElement>("#register-password")!;
+  const role = dialog.querySelector<HTMLSelectElement>("#registration-role")!;
+  const approver = dialog.querySelector<HTMLInputElement>("#approver")!;
+  const approvalPassword = dialog.querySelector<HTMLInputElement>("#approval-password")!;
+  const hint = dialog.querySelector("#approval-hint")!;
+  const status = dialog.querySelector(".form-error")!;
+  const submit = dialog.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  const cancel = dialog.querySelector<HTMLButtonElement>("#cancel-registration")!;
+  const close = dialog.querySelector<HTMLButtonElement>(".close")!;
+  const showPassword = dialog.querySelector<HTMLInputElement>("#show-registration-password")!;
+  const controls = Array.from(form.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input, select"));
+  const hide = () => dialog.close();
+  close.onclick = cancel.onclick = hide;
+  dialog.addEventListener("cancel", (event) => {
+    if (form.dataset.busy) event.preventDefault();
+  });
+  showPassword.onchange = () => {
+    password.type = showPassword.checked ? "text" : "password";
+  };
+  const updateApprover = () => {
+    approvalPassword.value = "";
+    const administrator = role.value === "manager" || role.value === "administrator";
+    approver.value = administrator ? "admin_user" : "manager_user";
+    hint.textContent = administrator ? "Эту роль подтверждает администратор." : "Роль подтверждает руководитель или администратор.";
+    status.textContent = "";
+  };
+  role.onchange = updateApprover;
+  updateApprover();
+  function showError(message: string) {
+    status.innerHTML = `<div class="err">${esc(message)}</div>`;
+  }
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    if (form.dataset.busy || submit.hidden) return;
+    const username = login.value.trim();
+    if (username.startsWith("pg_")) {
+      showError("Логин не должен начинаться с pg_.");
+      return;
+    }
+    if (!/\p{L}/u.test(password.value) || !/\p{Nd}/u.test(password.value)) {
+      showError("В пароле должны быть хотя бы одна буква и одна цифра.");
+      return;
+    }
+    form.dataset.busy = "true";
+    submit.disabled = cancel.disabled = close.disabled = true;
+    controls.forEach((field) => { field.disabled = true; });
+    status.textContent = "Создание учётной записи…";
+    try {
+      await api("Register", username, password.value, role.value,
+        approver.value.trim(), approvalPassword.value);
+      status.textContent = `Учётная запись «${username}» создана.`;
+      status.classList.add("registration-success");
+      input("#username")!.value = username;
+      input("#password")!.value = "";
+      submit.hidden = true;
+      showPassword.disabled = false;
+      cancel.textContent = "Перейти ко входу";
+    } catch (error) {
+      showError(errView(error));
+      controls.forEach((field) => { field.disabled = false; });
+    } finally {
+      approvalPassword.value = "";
+      delete form.dataset.busy;
+      submit.disabled = cancel.disabled = close.disabled = false;
+      if (submit.hidden) cancel.focus();
+    }
+  };
+  dialog.showModal();
 }
 function navigate(to: { kind: string; item?: Menu }) {
   stopObservingCharts?.();
@@ -277,7 +371,7 @@ function lookup(column: string, v: unknown) {
   if (choice) return choice.label;
   return (
     (enumColumns.has(column) ? displayValues[String(v)] : null) ||
-    String(v ?? "—")
+    String(v ?? "–")
   );
 }
 function renderRows(columns: string[], rows: Row[], offset = 0, selectable = false) {
@@ -641,7 +735,7 @@ function editDialog(row: Row | null, isNew: boolean) {
       const val = isNew
         ? options ? options.find((o) => o.value === initial)?.value ?? options[0]?.value ?? "" : initial
         : String(row?.[c.name] ?? "");
-      const emptyChoice = options?.length === 0 ? "Нет доступных записей" : c.nullable ? "—" : "Выберите…";
+      const emptyChoice = options?.length === 0 ? "Нет доступных записей" : c.nullable ? "–" : "Выберите…";
       let control: string;
       const attrs = `class="field" id="record-${esc(c.name)}" name="${esc(c.name)}" ${!c.nullable && !c.default ? "required" : ""}`;
       const maxlength = c.maxLength > 0 ? `maxlength="${c.maxLength}"` : "";
@@ -822,7 +916,7 @@ function analyticsScreen() {
   const work = el("#work")!;
   work.innerHTML =
     header("Аналитика мероприятия") +
-    `<div class="toolbar"><div class="filters" role="group" aria-label="Период мероприятий"><label for="period-from">Период мероприятий:</label><input type="date" class="field" id="period-from" aria-label="Начало периода" value="${esc(filterFrom)}"><span class="muted">—</span><input type="date" class="field" id="period-to" aria-label="Конец периода" value="${esc(filterTo)}"><button class="button primary" id="filter-btn">Применить</button><button class="button" id="reset-btn">Сбросить</button></div><button class="button" id="refresh-btn">⟳ Обновить</button></div><div id="analytics-error" role="status"></div><div class="cards" id="totals"></div><div id="chart-container" class="charts"><div class="card card-pad">Загрузка аналитики…</div></div><p class="footer-note" id="updated-note"></p>`;
+    `<div class="toolbar"><div class="filters" role="group" aria-label="Период мероприятий"><label for="period-from">Период мероприятий:</label><input type="date" class="field" id="period-from" aria-label="Начало периода" value="${esc(filterFrom)}"><span class="muted">–</span><input type="date" class="field" id="period-to" aria-label="Конец периода" value="${esc(filterTo)}"><button class="button primary" id="filter-btn">Применить</button><button class="button" id="reset-btn">Сбросить</button></div><button class="button" id="refresh-btn">⟳ Обновить</button></div><div id="analytics-error" role="status"></div><div class="cards" id="totals"></div><div id="chart-container" class="charts"><div class="card card-pad">Загрузка аналитики…</div></div><p class="footer-note" id="updated-note"></p>`;
   const grid = work.querySelector("#chart-container")!;
   const totals = work.querySelector("#totals")!;
   const status = work.querySelector("#analytics-error")!;
@@ -903,7 +997,7 @@ function renderDashboard(
   observer.disconnect();
   canvases.clear();
   const period = filterFrom || filterTo
-    ? `Период: ${filterFrom || "…"} — ${filterTo || "…"}`
+    ? `Период: ${filterFrom || "…"} – ${filterTo || "…"}`
     : "За всё время";
   grid.innerHTML = data.charts.map((chart) => {
     const key = esc(chart.key);
@@ -988,71 +1082,76 @@ function password() {
   });
 }
 function help() {
-  const steps = [
+  const steps: [string, string, string[]][] = [
     [
       "Вход в систему",
       "Введите выданные логин и пароль. При ошибке под полями появится причина.",
-      "01_login",
+      ["01_login"],
+    ],
+    [
+      "Регистрация",
+      "Нажмите «Зарегистрироваться», при необходимости измените предложенный логин и введите свой пароль. Выберите роль. Для создания учётной записи требуется подтверждение руководителя или администратора.",
+      ["21_registration"],
     ],
     [
       "Список таблиц",
       "Откройте таблицу из меню «Таблицы». Чтобы найти запись, введите часть имени, города или другого значения и нажмите Enter. Щелчок по заголовку переключает сортировку. В панели «Фильтры и сортировка» можно объединить несколько условий и задать порядок столбцов. Прокрутите таблицу вниз, чтобы загрузить следующие записи. CSV выгружает все найденные записи.",
-      "02_tables",
+      ["02_tables"],
     ],
     [
       "Фильтры и порядок сортировки",
       "Добавьте условия по столбцам и нажмите «Применить». Для диапазона задайте нижнюю и верхнюю границы отдельными условиями. Столбцы сортировки применяются в порядке сверху вниз.",
-      "14_query_panel",
+      ["14_query_panel"],
     ],
     [
       "Справочники",
       "В меню «Справочники» выберите нужный пункт. Чтобы открыть другой справочник, выберите его в том же меню.",
-      "03_references",
+      ["03_references", "26_references_actions"],
     ],
     [
       "Редактирование",
       "Кнопки «Добавить», «Удалить» и «Изменить» находятся под счётчиком записей. Чтобы изменить или удалить запись, сначала выберите строку. В новой записи поля заполняются начальными значениями. Проверьте и при необходимости замените их. Подтвердите удаление в открывшемся диалоге.",
-      "04_form",
+      ["04_form", "22_form_bottom"],
     ],
     [
       "Документы",
       "Выберите готовый запрос в меню «Документы» или в списке «Запрос». Его текст доступен для чтения. Для ручного ввода выберите «Свой запрос» и введите один SELECT. Допускается WITH, завершающийся SELECT. После выполнения сохраните результат кнопкой CSV.",
-      "05_documents",
+      ["05_documents", "23_documents_result"],
     ],
     [
       "Аналитика",
       "Укажите границы периода и нажмите «Применить». Раскройте «Данные графика», чтобы увидеть точные значения. Кнопки PNG и PDF сохраняют выбранный график.",
-      "06_analytics",
+      ["06_analytics", "24_analytics_middle", "25_analytics_bottom", "19_schedule_detail"],
     ],
     [
       "Подтверждение удаления",
       "Проверьте, что выбрали нужную запись. Кнопка «Отмена» закрывает подтверждение без изменений. Если PostgreSQL запрещает удаление из-за ссылок на запись, приложение сообщит о причине.",
-      "10_delete",
+      ["10_delete"],
     ],
     [
       "Настройки и пароль",
       "В меню «Разное» можно изменить размер текста, тему и плотность строк. Для смены пароля введите старый пароль и дважды новый.",
-      "07_settings",
+      ["07_settings"],
     ],
     [
       "Смена пароля",
       "Введите действующий пароль и новый пароль дважды. При следующем входе используйте новый пароль.",
-      "12_password",
+      ["12_password"],
     ],
     [
       "Распределение",
       "Откройте «Распределение участников» и подтвердите пересчёт. Участники без совместимых предпочтений или мест останутся без назначения.",
-      "08_assignment",
+      ["08_assignment"],
     ],
   ];
   el("#work")!.innerHTML =
     header("Руководство пользователя") +
-    `<div class="card card-pad help-content"><nav aria-label="Оглавление"><h2>Оглавление</h2><ol>${steps.map(([title], i) => `<li><a href="#help-${i}">${title}</a></li>`).join("")}<li><a href="#help-errors">Ошибки</a></li></ol></nav>${steps.map(([title, body, img], i) => `<section id="help-${i}"><h2>${title}</h2><p>${body}</p>${img ? `<img loading="lazy" src="./manual/${img}.png" alt="${title}">` : ""}</section>`).join("")}<h2 id="help-errors">Ошибки</h2><p>Если вход недоступен, проверьте логин, пароль и запуск PostgreSQL. Сообщение об ограничении роли означает, что операция недоступна вашей записи. При ошибке связей удалите зависимые записи или выберите другой справочник. Для пустого отчёта уточните фильтр или исходные данные.</p></div>`;
+    `<div class="card card-pad help-content"><nav aria-label="Оглавление"><h2>Оглавление</h2><ol>${steps.map(([title], i) => `<li><a href="#help-${i}">${title}</a></li>`).join("")}<li><a href="#help-errors">Ошибки</a></li></ol></nav>${steps.map(([title, body, images], i) => `<section id="help-${i}"><h2>${title}</h2><p>${body}</p>${images.map((image, index) => `<img loading="lazy" src="./manual/${image}.png" alt="${title}${images.length > 1 ? ` (часть ${index + 1})` : ""}">`).join("")}</section>`).join("")}<h2 id="help-errors">Ошибки</h2><p>Если вход недоступен, проверьте логин, пароль и запуск PostgreSQL. Сообщение об ограничении роли означает, что операция недоступна вашей записи. При ошибке связей удалите зависимые записи или выберите другой справочник. Для пустого отчёта уточните фильтр или исходные данные.</p></div>`;
 }
 function about() {
   el("#work")!.innerHTML =
     header("О программе") +
-    `<div class="card card-pad about"><div class="brand-icon">ПМ</div><h2>Профориентационные мероприятия</h2><p>Версия 2.0 · 2026</p><p>Информационная система профориентационного мероприятия для НГТУ, вариант 31.</p><p><b>Технологии:</b> Go, cgo, динамические библиотеки, TypeScript, Wails, PostgreSQL, HTML Canvas.</p><p><b>Модули:</b> tables, references, documents, analytics, utilities.</p></div>`;
+    `<div class="card card-pad about"><img class="brand-icon" src="./logo.png" alt=""><h2>Профориентационные мероприятия</h2><p>Версия 2.0 · 2026</p><p>Информационная система профориентационного мероприятия для НГТУ, вариант 31.</p><p><b>Технологии:</b> Go, cgo, динамические библиотеки, TypeScript, Wails, PostgreSQL, HTML Canvas.</p><p><b>Модули:</b> tables, references, documents, analytics, utilities.</p></div>`;
 }
 async function logout() {
   await api<void>("Logout");

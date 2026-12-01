@@ -23,7 +23,7 @@ FROM participant p
 JOIN city c ON c.id=p.city_id
 JOIN educational_institution e ON e.id=p.educational_institution_id
 ORDER BY p.id`},
-	"workshops": {"Расписание мастер-классов", `SELECT m.id,m.name,m.event_date,m.event_format,m.max_participants,COALESCE(string_agg(DISTINCT c.room_number::text,', '),'—') AS classrooms
+	"workshops": {"Расписание мастер-классов", `SELECT m.id,m.name,m.event_date,m.event_format,m.max_participants,COALESCE(string_agg(DISTINCT c.room_number::text,', '),'–') AS classrooms
 FROM master_class m
 LEFT JOIN master_class_classroom mc ON mc.master_class_id=m.id
 LEFT JOIN classroom c ON c.id=mc.classroom_id

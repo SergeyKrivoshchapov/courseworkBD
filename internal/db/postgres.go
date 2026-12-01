@@ -48,7 +48,6 @@ func Open(host, port, name, user, pass, sslmode string) (*Conn, error) {
 	if err != nil {
 		return nil, errors.New("некорректные параметры PostgreSQL")
 	}
-	// Use the extended protocol even for parameterless user queries.
 	cfg.DefaultQueryExecMode = pgx.QueryExecModeExec
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -152,8 +151,6 @@ func (c *Conn) ReadOnly(sql string, args ...any) (Result, error) {
 	})
 }
 
-// SelectOnly lets PostgreSQL validate that the input can be used as a SELECT.
-// ExecParams enforces a single statement, including when declaring the cursor.
 func (c *Conn) SelectOnly(sql string) (Result, error) {
 	return c.inReadOnlyTransaction(func() (Result, error) {
 		if err := c.Exec("DECLARE career_query NO SCROLL CURSOR WITHOUT HOLD FOR \n" + sql); err != nil {

@@ -31,6 +31,13 @@ func NewDesktopApp() *DesktopApp {
 	return &DesktopApp{service: service.New(), config: config, configError: err}
 }
 func (a *DesktopApp) startup(ctx context.Context) { a.ctx = ctx }
+func (a *DesktopApp) Register(user, password, role, approver, approvalPassword string) error {
+	if a.configError != nil {
+		return a.configError
+	}
+	c := a.config
+	return a.service.Register(c.host, c.port, c.database, c.ssl, user, password, role, approver, approvalPassword)
+}
 func (a *DesktopApp) Login(user, pass string) (service.LoginInfo, error) {
 	if a.configError != nil {
 		return service.LoginInfo{}, a.configError

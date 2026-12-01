@@ -26,7 +26,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Every operation is synchronized: PostgreSQL transaction state belongs to one connection.
 type Service struct {
 	mu                       sync.Mutex
 	conn                     *db.Conn
@@ -160,7 +159,7 @@ func (s *Service) module(name string) (*plugin.Module, error) {
 	return nil, fmt.Errorf("плагин %s не загружен: %w", name, last)
 }
 func diagnoseLogin(host, port, database, username, ssl string) error {
-	probe, err := db.Open(host, port, database, "career_auth_probe", "career-event-login-lookup", ssl)
+	probe, err := db.Open(host, port, database, authProbeUser, authProbePassword, ssl)
 	if err != nil {
 		return fmt.Errorf("проверка логина недоступна: %w", err)
 	}
@@ -245,8 +244,6 @@ func (s *Service) ensure() error {
 		s.conn = nil
 	}
 
-	// Reconnect before an operation starts. A failed operation may already
-	// have changed the database and must never be replayed automatically.
 	conn, err := db.Open(s.host, s.port, s.name, s.username, s.password, s.ssl)
 	if errors.Is(err, db.ErrCredentials) {
 		s.clearSession()
@@ -281,7 +278,15 @@ func (s *Service) menuLocked() ([]MenuItem, error) {
 	if err := s.ensure(); err != nil {
 		return nil, err
 	}
-	r, err := s.conn.Query(`SELECT m.id,COALESCE(m.parent_id,0) AS parent,m.caption,COALESCE(m.module,'') AS module,COALESCE(m.handler,'') AS handler,COALESCE(m.entity_name,'') AS entity,COALESCE(p.can_read,false) AS read,COALESCE(p.can_create,false) AS create,COALESCE(p.can_update,false) AS update,COALESCE(p.can_delete,false) AS delete FROM app_meta.menu m JOIN app_meta.role_permission p ON p.menu_id=m.id WHERE p.role_code=$1 AND p.can_read ORDER BY m.display_order,m.id`, s.role)
+	r, err := s.conn.Query(`
+		SELECT m.id, COALESCE(m.parent_id, 0) AS parent, m.caption,
+		       COALESCE(m.module, '') AS module, COALESCE(m.handler, '') AS handler,
+		       COALESCE(m.entity_name, '') AS entity,
+		       p.r AS read, p.w AS create, p.e AS update, p.d AS delete
+		FROM app_meta.menu m
+		JOIN app_meta.user_permission p ON p.menu_id = m.id
+		WHERE p.r
+		ORDER BY m.display_order, m.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +298,9 @@ func (s *Service) menuLocked() ([]MenuItem, error) {
 }
 func (s *Service) Menu() ([]MenuItem, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.menuLocked() }
 func (s *Service) permitted(menuID int, op string) (bool, error) {
-	r, err := s.conn.Query(`SELECT can_read,can_create,can_update,can_delete FROM app_meta.role_permission WHERE menu_id=$1 AND role_code=$2`, menuID, s.role)
+	r, err := s.conn.Query(`
+		SELECT r AS can_read, w AS can_create, e AS can_update, d AS can_delete
+		FROM app_meta.user_permission WHERE menu_id=$1`, menuID)
 	if err != nil {
 		return false, err
 	}
@@ -388,7 +395,6 @@ func (s *Service) metaLocked(table string) (TableMeta, error) {
 		if _, ok := entities[c.Foreign]; !ok {
 			continue
 		}
-		// Lookup only where PostgreSQL explicitly allows SELECT on the referenced table.
 		chk, e := s.conn.Query(`SELECT has_table_privilege(current_user,$1,'SELECT') AS allowed`, "public."+c.Foreign)
 		if e != nil || len(chk.Rows) == 0 || !boolval(chk.Rows[0]["allowed"]) {
 			continue
@@ -700,7 +706,6 @@ func (s *Service) RunSQL(query string) (QueryResponse, error) {
 	if len(q) > 20000 || !readQuery.MatchString(q) || strings.ContainsRune(q, 0) {
 		return QueryResponse{}, errors.New("введите один запрос SELECT длиной до 20 000 байт. Допускается WITH, завершающийся SELECT")
 	}
-	// Keep settings and locks from user-entered SELECT expressions off the app session.
 	conn, e := db.Open(s.host, s.port, s.name, s.username, s.password, s.ssl)
 	if e != nil {
 		return QueryResponse{}, e
@@ -822,7 +827,6 @@ func (s *Service) ChangePassword(old, newPass string) error {
 	if e = c.Exec("SET password_encryption = 'scram-sha-256'"); e != nil {
 		return e
 	}
-	// format(%I, %L) on PostgreSQL quotes both the role identifier and password.
 	row, e := c.Query(`SELECT format('ALTER ROLE %I PASSWORD %L',current_user,$1::text) AS statement`, newPass)
 	if e != nil {
 		return e

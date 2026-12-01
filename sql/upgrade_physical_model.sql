@@ -1,5 +1,3 @@
--- Update a CareerEvent database created before the physical model was applied.
--- PostgreSQL rolls back all changes when a legacy value does not fit the model.
 BEGIN;
 SELECT pg_advisory_xact_lock(hashtext('career_event_physical_model'));
 SELECT EXISTS (
@@ -28,7 +26,6 @@ ALTER TABLE public.master_class
     DROP CONSTRAINT master_class_event_format_check,
     DROP CONSTRAINT master_class_check;
 
--- Retain the original referential actions and constraint names.
 CREATE TEMP TABLE career_foreign_keys ON COMMIT DROP AS
 SELECT conrelid::regclass AS relation, conname, pg_get_constraintdef(oid) AS definition
 FROM pg_constraint
@@ -42,7 +39,6 @@ SELECT format('ALTER TABLE %s DROP CONSTRAINT %I', relation, conname)
 FROM career_foreign_keys
 \gexec
 
--- Preserve the next issued number when replacing identity sequences.
 DO $$
 DECLARE
     item record;
@@ -73,7 +69,6 @@ BEGIN
 END
 $$;
 
--- The three legacy teaching-room labels identify the numbered rooms 501–503.
 ALTER TABLE public.classroom ALTER COLUMN room_number TYPE integer USING (
     CASE room_number
         WHEN 'Ауд. ИТ-1' THEN 501
@@ -83,7 +78,6 @@ ALTER TABLE public.classroom ALTER COLUMN room_number TYPE integer USING (
     END
 );
 
--- Reject oversize values before narrowing VARCHAR columns.
 DO $$
 DECLARE
     target record;

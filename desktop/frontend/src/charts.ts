@@ -150,28 +150,22 @@ export function renderChart(canvas: HTMLCanvasElement, chart: Chart) {
   ctx.font = "11px system-ui";
   ctx.fillStyle = text;
   ctx.textAlign = "center";
+  const labelStep = Math.max(1, Math.ceil(labs.length * 36 / w));
+  const labelWidth = Math.min((w * labelStep / Math.max(labs.length, 1)) * 0.9, 140);
   labs.forEach((s, i) => {
+    if (i % labelStep !== 0) return;
     const x =
       chart.kind === "line"
         ? left + (w * i) / Math.max(labs.length - 1, 1)
         : left + (w * (i + 0.5)) / Math.max(labs.length, 1);
-    const labelStep = Math.max(1, Math.ceil(labs.length * 36 / w));
-    if (i % labelStep !== 0) return;
     const short = s.length > 15 ? s.slice(0, 13) + "…" : s;
-    const words = short.includes(" ") ? short.split(" ") : [short];
-    ctx.fillText(
-      words[0],
-      x,
-      top + h + 21,
-      Math.min((w * labelStep / labs.length) * 0.9, 140),
-    );
-    if (words.length > 1)
-      ctx.fillText(
-        words.slice(1).join(" ").slice(0, 15),
-        x,
-        top + h + 35,
-        Math.min((w * labelStep / labs.length) * 0.9, 140),
-      );
+    const [first, ...rest] = short.split(" ");
+    const second = rest.join(" ").slice(0, 15);
+    const halfWidth =
+      Math.min(labelWidth, Math.max(ctx.measureText(first).width, ctx.measureText(second).width)) / 2;
+    const paddedX = Math.max(halfWidth + 4, Math.min(x, width - halfWidth - 4));
+    ctx.fillText(first, paddedX, top + h + 21, labelWidth);
+    if (second) ctx.fillText(second, paddedX, top + h + 35, labelWidth);
   });
   ctx.font = font;
   ctx.fillText(category, left + w / 2, height - 12);

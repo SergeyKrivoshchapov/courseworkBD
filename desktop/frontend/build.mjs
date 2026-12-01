@@ -1,4 +1,4 @@
-import { access, cp, copyFile, mkdir } from "node:fs/promises";
+import { access, cp, copyFile, mkdir, rm } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -15,9 +15,11 @@ if (result.status !== 0) process.exit(result.status ?? 1);
 await mkdir("dist", { recursive: true });
 await Promise.all([
   copyFile("index.html", "dist/index.html"),
+  copyFile("assets/logo.png", "dist/logo.png"),
   copyFile("src/style.css", "dist/style.css"),
 ]);
 const manual = "../../assets/manual";
+await rm("dist/manual", { recursive: true, force: true });
 if (
   await access(manual).then(
     () => true,

@@ -11,13 +11,14 @@ LINUX_PLUGINS := $(addprefix build/plugins/,$(addsuffix .so,$(PLUGIN_NAMES)))
 WIN_DIR := build/windows-x64
 WIN_PLUGINS := $(addprefix $(WIN_DIR)/plugins/,$(addsuffix .dll,$(PLUGIN_NAMES)))
 
-.PHONY: help check deps frontend plugins build windows db password run start stop test clean
+.PHONY: help check deps frontend plugins build windows db demo-data password run start stop test clean
 
 help:
 	@echo "make start     Build and run on Arch with Docker Compose"
 	@echo "make windows   Cross-build Windows x64 exe and DLLs"
 	@echo "make test      Build Linux plugins and run Go tests"
 	@echo "make db        Start the PostgreSQL demo"
+	@echo "make demo-data Add demo fixtures to the local database"
 	@echo "make stop      Stop the PostgreSQL demo"
 
 check:
@@ -49,8 +50,7 @@ $(WIN_DIR)/plugins/%.dll: plugins/%/main.go go.mod
 
 windows: frontend $(WIN_PLUGINS)
 	cd desktop && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -tags production -ldflags "-s -w -H windowsgui" -o ../$(WIN_DIR)/CareerEvent.exe .
-	@cp -R sql scripts/windows/. $(WIN_DIR)/
-	@cp docker-compose.yml .env.example $(WIN_DIR)/
+	@cp -R sql Start-CareerEvent.cmd $(WIN_DIR)/
 	@rm -f $(WIN_DIR)/plugins/*.h
 
 db:
@@ -58,6 +58,9 @@ db:
 	$(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -f /opt/career/sql/upgrade_physical_model.sql
 
 	$(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -f /opt/career/sql/authentication.sql
+
+demo-data: db
+	$(COMPOSE) exec -T postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -f /opt/career/sql/demo_extension.sql
 
 password:
 	$(COMPOSE) exec postgres psql -U postgres -d career_event_db -X -v ON_ERROR_STOP=1 -c "SET password_encryption = 'scram-sha-256'" -c '\password $(ACCOUNT)'

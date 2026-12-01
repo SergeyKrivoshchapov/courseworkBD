@@ -89,37 +89,26 @@ a {
   display: flex;
   align-items: center;
   gap: 9px;
-  flex: none;
+  min-width: 0;
 }
 .brand-icon {
-  background: linear-gradient(130deg, #4f50c6, #23767c);
-  color: white;
-  border-radius: 13px;
-  font-weight: 800;
-  font-size: 19px;
+  display: block;
+  flex: 0 0 auto;
   width: 43px;
   height: 43px;
-  display: grid;
-  place-items: center;
-  box-shadow: 0 5px 16px #0005;
+  object-fit: contain;
 }
-.brand-text {
-  color: white;
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: -0.45px;
-}
-
 .app-header .brand-icon {
   width: 34px;
   height: 34px;
-  font-size: 15px;
-  border-radius: 9px;
-  box-shadow: none;
 }
 .brand-text {
+  min-width: 0;
   color: var(--ink);
+  font-weight: 800;
   font-size: 16px;
+  letter-spacing: -0.45px;
+  overflow-wrap: anywhere;
 }
 .main-nav {
   grid-column: 2;
@@ -781,7 +770,6 @@ a {
   }
 }
 
-/* Window layouts and local preferences. */
 .login {
   min-height: 100vh;
   display: grid;
@@ -874,6 +862,19 @@ dialog::backdrop {
   padding: 22px;
   width: 730px;
   max-height: 88vh;
+}
+.registration-window {
+  width: min(415px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+}
+.registration-window .row {
+  font-size: 0.9rem;
+}
+.registration-window [hidden] {
+  display: none;
+}
+.registration-success {
+  font-weight: 700;
 }
 .confirm-window {
   padding: 22px;

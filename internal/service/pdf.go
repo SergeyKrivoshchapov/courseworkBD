@@ -13,7 +13,6 @@ import (
 	"strings"
 )
 
-// ChartBytes validates a bounded canvas data URL and creates PNG or single-page A4 PDF.
 func ChartBytes(dataURL, kind string) ([]byte, error) {
 	if !strings.HasPrefix(dataURL, "data:image/png;base64,") {
 		return nil, errors.New("ожидается график PNG")

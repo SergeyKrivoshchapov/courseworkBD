@@ -3,11 +3,14 @@ package tests
 import (
 	"careerapp/internal/db"
 	"careerapp/internal/service"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func TestPostgreSQLScenarios(t *testing.T) {
@@ -59,7 +62,7 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		sessionPID := func() any {
 			row, err := other.Query(`SELECT pid FROM pg_stat_activity
 				WHERE usename = current_user AND pid <> pg_backend_pid()
-				  AND query LIKE 'SELECT m.id,COALESCE(m.parent_id%'
+				  AND query LIKE '%JOIN app_meta.user_permission%'
 				ORDER BY backend_start DESC LIMIT 1`)
 			must(t, err)
 			if len(row.Rows) != 1 {
@@ -77,6 +80,34 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		must(t, err)
 		if sessionPID() == pid {
 			t.Fatal("expected a new PostgreSQL session")
+		}
+	})
+	t.Run("registration_roles", func(t *testing.T) {
+		username := fmt.Sprintf("qa_signup_%x", time.Now().UnixNano())
+		for _, scenario := range []struct {
+			account, password, role string
+			allowed                 bool
+		}{
+			{"career_auth_probe", "career-event-login-lookup", "volunteer", false},
+			{"career_auth_probe", "career-event-login-lookup", "administrator", false},
+			{"manager_user", pass, "volunteer", true},
+			{"manager_user", pass, "administrator", false},
+		} {
+			conn, err := db.Open("127.0.0.1", port, "career_event_db", scenario.account, scenario.password, "disable")
+			must(t, err)
+			must(t, conn.Exec("BEGIN"))
+			err = conn.Exec("SELECT app_auth.register_account($1, $2, $3)", username, "TemporarySignup2026!", scenario.role)
+			rollback := conn.Exec("ROLLBACK")
+			conn.Close()
+			must(t, rollback)
+			if scenario.allowed {
+				must(t, err)
+			} else {
+				var pg *pgconn.PgError
+				if !errors.As(err, &pg) || pg.Code != "42501" {
+					t.Fatalf("%s assigning %s: expected denial, got %v", scenario.account, scenario.role, err)
+				}
+			}
 		}
 	})
 	t.Run("02_references_and_search", func(t *testing.T) {
@@ -229,7 +260,7 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		reject(t, err)
 		summary, err := s.Assign()
 		must(t, err)
-		if summary.Assigned != 11 || summary.Unassigned != 0 || summary.RankSum != 13 {
+		if summary.Assigned != 22 || summary.Unassigned != 0 || summary.RankSum != 24 {
 			t.Fatalf("unexpected initial assignments: %#v", summary)
 		}
 		rows, err := s.RunReport("assignments")
@@ -255,6 +286,13 @@ func TestPostgreSQLScenarios(t *testing.T) {
 		must(t, err)
 		if !teacher.CanUpdate || teacher.CanDelete {
 			t.Fatalf("coordinator teacher rights: %#v", teacher)
+		}
+		rights, err := s.RunSQL("SELECT user_id,r,w,e,d FROM app_meta.user_permission WHERE menu_id=22")
+		must(t, err)
+		if len(rights.Rows) != 1 || rights.Rows[0]["user_id"] != "coordinator_user" ||
+			rights.Rows[0]["r"] != "t" || rights.Rows[0]["w"] != "t" ||
+			rights.Rows[0]["e"] != "t" || rights.Rows[0]["d"] != "f" {
+			t.Fatalf("expected current user's individual rights: %#v", rights.Rows)
 		}
 		_, err = s.RunSQL("SELECT public.count_first_priority(1)")
 		must(t, err)

@@ -16,6 +16,7 @@ services:
       - ./sql/functions.sql:/docker-entrypoint-initdb.d/02-functions.sql:ro
       - ./sql/read_models.sql:/docker-entrypoint-initdb.d/02-views.sql:ro
       - ./sql/data.sql:/docker-entrypoint-initdb.d/03-data.sql:ro
+      - ./sql/demo_extension.sql:/docker-entrypoint-initdb.d/03-demo_extension.sql:ro
       - ./sql/roles.sql:/docker-entrypoint-initdb.d/04-roles.sql:ro
       - ./sql/bootstrap_app.sql:/docker-entrypoint-initdb.d/05-application.sql:ro
       - ./sql/authentication.sql:/docker-entrypoint-initdb.d/06-authentication.sql:ro

@@ -1,4 +1,3 @@
--- Выполняется владельцем БД после schema.sql, functions.sql и roles.sql.
 BEGIN;
 
 CREATE SCHEMA IF NOT EXISTS app_meta;
@@ -90,8 +89,7 @@ WITH roles(code, dbrole, reports) AS (VALUES
     ('volunteer','event_volunteer',ARRAY[29,30,32]),
     ('teacher','event_teacher',ARRAY[29,30,32]),
     ('reader','event_reader',ARRAY[29,30,31,32,33,34]),
-    ('administrator','event_administrator',ARRAY[29,30,31,32,33,34]),
-    ('registered','event_registered',ARRAY[]::integer[])
+    ('administrator','event_administrator',ARRAY[29,30,31,32,33,34])
 )
 INSERT INTO app_meta.role_permission
 SELECT code, m.id,
@@ -99,7 +97,6 @@ SELECT code, m.id,
             WHEN m.handler='report' THEN m.id=ANY(reports)
             WHEN m.id=86 THEN code IN ('manager','reader','administrator')
             WHEN m.id=87 THEN code IN ('manager','administrator')
-            WHEN m.id IN (2,3,80) THEN code<>'registered'
             ELSE true END,
        CASE WHEN m.handler='table' THEN has_table_privilege(dbrole, 'public.' || m.entity_name, 'INSERT') ELSE false END,
        CASE WHEN m.handler='table' THEN has_table_privilege(dbrole, 'public.' || m.entity_name, 'UPDATE') ELSE false END,
@@ -110,17 +107,17 @@ can_read=EXCLUDED.can_read,can_create=EXCLUDED.can_create,
 can_update=EXCLUDED.can_update,can_delete=EXCLUDED.can_delete;
 
 GRANT USAGE ON SCHEMA app_meta TO event_manager, workshop_coordinator, participant_registrar,
-    event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
+    event_volunteer, event_teacher, event_reader, event_administrator;
 
 REVOKE SELECT ON app_meta.app_user FROM event_manager, workshop_coordinator,
-    participant_registrar, event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
+    participant_registrar, event_volunteer, event_teacher, event_reader, event_administrator;
 CREATE OR REPLACE FUNCTION app_meta.session_role()
 RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog
 AS $$ SELECT role_code FROM app_meta.app_user WHERE username = session_user AND active $$;
 REVOKE ALL ON FUNCTION app_meta.session_role() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_meta.session_role() TO event_manager, workshop_coordinator, participant_registrar,
-    event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
+    event_volunteer, event_teacher, event_reader, event_administrator;
 GRANT SELECT ON app_meta.menu, app_meta.role_permission TO event_manager, workshop_coordinator,
-    participant_registrar, event_volunteer, event_teacher, event_reader, event_administrator, event_registered;
+    participant_registrar, event_volunteer, event_teacher, event_reader, event_administrator;
 
 COMMIT;
